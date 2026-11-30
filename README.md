@@ -23,23 +23,26 @@ scorer.score("the quick brown fox", "quick brown the fox")["rougeL"].fmeasure  #
 
 ## Benchmarks
 
-ROUGE-L is where the bit-parallel kernel pays off, and the win **grows with document length**. From ~10× on a sentence to **~900× on a 35k-token document** (115 ms vs ~104 s), with results identical to `rouge_score`:
+ROUGE-L is where the bit-parallel kernel pays off, and the win **grows with document length**. From ~10× on a sentence to **~900× on a 35k-token document** (113 ms vs ~104 s), with results identical to `rouge_score`:
 
-![rougeL speedup vs document length](docs/speedup_vs_length.png)
+![rapidrouge speedup over rouge_score vs document length, per rouge type](docs/speedup_vs_length.png)
 
 It's a memory win too: the reference fills an O(n·m) DP table (~9.8 GB at 35k tokens), while rapidrouge's LCS is O(n).
 
 The other scores are faster too, with the same results:
 
 - **`rougeLsum`** uses the same bit-parallel kernel, extended to recover exactly the LCS that
-  `rouge_score`'s table backtrack picks (ties included): ~5–8× on multi-sentence summaries and
-  articles, and hundreds of times faster on long text without newlines (5k tokens: 1.5 s → 4.5 ms).
-- **`rouge1`/`rouge2`**: ~3×, from a one-pass tokenizer and C-level n-gram counting.
+  `rouge_score`'s table backtrack picks (ties included): ~5–10× on multi-sentence text (see the
+  chart), and hundreds of times faster on long text without newlines (5k tokens: 1.5 s → 4.5 ms).
+- **`rouge1`/`rouge2`**: ~3.3× at every length, from a one-pass tokenizer and C-level n-gram
+  counting.
 - **`use_stemmer=True`**: Porter stems are memoized per scorer, so stemmed scoring is ~5–20×
   faster than `rouge_score`; the more the vocabulary repeats, the bigger the win.
 
 (All four types together on ~80-token, 4-sentence summaries: ~5.6× unstemmed, ~12× stemmed.
-Synthetic Zipf-distributed English text, Python 3.15, Apple Silicon.)
+Chart and numbers: synthetic Zipf-distributed English text in newline-separated sentences,
+`use_stemmer=False` unless stated, identical scores asserted at every point, Python 3.15,
+Apple Silicon.)
 
 
 ## License
