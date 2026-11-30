@@ -27,8 +27,19 @@ ROUGE-L is where the bit-parallel kernel pays off, and the win **grows with docu
 
 ![rougeL speedup vs document length](docs/speedup_vs_length.png)
 
-It's a memory win too: the reference fills an O(n·m) DP table (~9.8 GB at 35k tokens), while rapidrouge's LCS is O(n). `rouge1`/
-`rouge2` (n-gram counting) and `rougeLsum` (still a DP table) match the reference in both correctness *and* speed (~1×), as expected — only ROUGE-L rides the Hyyrö kernel. 
+It's a memory win too: the reference fills an O(n·m) DP table (~9.8 GB at 35k tokens), while rapidrouge's LCS is O(n).
+
+The other scores are faster too, with the same results:
+
+- **`rougeLsum`** uses the same bit-parallel kernel, extended to recover exactly the LCS that
+  `rouge_score`'s table backtrack picks (ties included): ~5–8× on multi-sentence summaries and
+  articles, and hundreds of times faster on long text without newlines (5k tokens: 1.5 s → 4.5 ms).
+- **`rouge1`/`rouge2`**: ~3×, from a one-pass tokenizer and C-level n-gram counting.
+- **`use_stemmer=True`**: Porter stems are memoized per scorer, so stemmed scoring is ~5–20×
+  faster than `rouge_score`; the more the vocabulary repeats, the bigger the win.
+
+(All four types together on ~80-token, 4-sentence summaries: ~5.6× unstemmed, ~12× stemmed.
+Synthetic Zipf-distributed English text, Python 3.15, Apple Silicon.)
 
 
 ## License

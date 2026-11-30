@@ -3,9 +3,9 @@
 """rapidrouge — a fast drop-in replacement for ``rouge_score``.
 
 Same interface and **bit-identical** results as ``rouge_score`` (``RougeScorer``,
-``scoring.Score``, ``tokenize``, ``tokenizers``), but ROUGE-L's
-longest-common-subsequence length is computed with the Hyyrö bit-parallel
-algorithm — far faster on long documents.
+``scoring.Score``, ``tokenize``, ``tokenizers``), but the longest common
+subsequences behind ROUGE-L and ROUGE-Lsum are computed with the Hyyrö
+bit-parallel algorithm — far faster on long documents.
 
 ``rapidrouge`` is pure-Python with zero runtime dependencies::
 
