@@ -272,8 +272,9 @@ def _summary_level_lcs(ref_sent, can_sent):
         hits = lcs_length(ref_sent[0], can_sent[0])
     else:
         hits = 0
+        can_vocab = token_cnts_c.keys()  # the loop below changes counts, never keys
         for r in ref_sent:
-            lcs = _union_lcs(r, can_sent)
+            lcs = _union_lcs(r, can_sent, can_vocab)
             # Prevent double-counting:
             # The paper describes just computing hits += len(_union_lcs()), but
             # the implementation prevents double counting; we replicate v1.5.5.
@@ -289,19 +290,28 @@ def _summary_level_lcs(ref_sent, can_sent):
     return scoring.Score(precision=precision, recall=recall, fmeasure=fmeasure)
 
 
-def _union_lcs(ref, c_list):
+def _union_lcs(ref, c_list, can_vocab=None):
     """Find union LCS between a ref sentence and a list of candidate sentences.
 
     Args:
         ref: list of tokens.
         c_list: list of candidate sentences (each a list of tokens).
+        can_vocab: optional container of every token in ``c_list``.
 
     Returns:
         List of tokens in ref representing the union LCS.
     """
     # Match masks of `ref` are shared by every candidate sentence, and the union
-    # of the per-candidate LCS index sets is a bitwise OR of their masks.
-    ref_masks = match_masks(ref)
+    # of the per-candidate LCS index sets is a bitwise OR of their masks. Only
+    # tokens that occur in a candidate need a mask.
+    try:
+        if can_vocab is None:
+            can_vocab = set().union(*c_list)
+        ref_masks = match_masks(ref, can_vocab)
+    except TypeError:
+        # Unhashable tokens cannot be dict keys for the bit-parallel kernel.
+        # Use the reference algorithm, which only compares tokens.
+        return [ref[i] for i in _find_union([lcs_ind(ref, c) for c in c_list])]
     union = 0
     for c in c_list:
         union |= lcs_ind_mask(ref, c, ref_masks)
@@ -310,11 +320,15 @@ def _union_lcs(ref, c_list):
 
 def _mask_indices(mask):
     """Indices of the set bits of ``mask``, ascending."""
+    # bin() and str.find() run in C, so the cost is linear in the width of
+    # the mask. Removing the lowest bit in a loop is O(width) per set bit.
+    bits = bin(mask)[:1:-1]  # bits[i] is bit i
+    find = bits.find
     indices = []
-    while mask:
-        lowest = mask & -mask
-        indices.append(lowest.bit_length() - 1)
-        mask ^= lowest
+    i = find("1")
+    while i >= 0:
+        indices.append(i)
+        i = find("1", i + 1)
     return indices
 
 
@@ -329,7 +343,12 @@ def lcs_ind(ref, can):
     Identical to ``rouge_score``'s ``lcs_ind`` (the same LCS, ties included),
     computed bit-parallel instead of with an O(n*m) table.
     """
-    return _mask_indices(lcs_ind_mask(ref, can))
+    try:
+        return _mask_indices(lcs_ind_mask(ref, can))
+    except TypeError:
+        # Unhashable tokens (e.g. lists) cannot be dict keys for the
+        # bit-parallel kernel. Use the reference table, which only compares.
+        return _backtrack_norec(_lcs_table(ref, can), ref, can)
 
 
 def _score_ngrams(target_ngrams, prediction_ngrams):
