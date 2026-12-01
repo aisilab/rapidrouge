@@ -12,9 +12,14 @@ permissions:
   contents: read            # the publish job requests id-token:write at job level
 
 jobs:
+  # ---- TEST: lint + rouge_score parity suite (same jobs as on pull requests) ---
+  test:
+    uses: ./.github/workflows/test.yml
+
   # ---- BUILD: rapidrouge (pure) — sdist + single py3-none-any wheel -----------
   build:
     name: sdist + wheel (pure)
+    needs: [test]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

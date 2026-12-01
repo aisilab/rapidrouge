@@ -1,0 +1,41 @@
+# Lint and the rouge_score parity suite. Runs on every pull request and every
+# push to main. release.yml calls this workflow before it builds, so a tag
+# cannot publish code that fails these checks.
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: ruff
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: ruff check
+        run: uv run --locked --only-group dev ruff check .
+
+  test:
+    name: pytest (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Keep in sync with the classifiers in pyproject.toml. 3.10 is the floor.
+        # "t" is a free-threaded (no-GIL) build. "+gil" stops uv from picking a
+        # free-threaded 3.14 when one is installed.
+        python: ["3.10", "3.11", "3.12", "3.13", "3.14+gil", "3.13t", "3.14t"]
+    env:
+      UV_PYTHON: ${{ matrix.python }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: pytest
+        run: uv run --locked --group test pytest

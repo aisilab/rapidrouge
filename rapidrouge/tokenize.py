@@ -2,8 +2,8 @@
 # Portions derived from google-research/rouge_score (Apache License 2.0).
 """A library for tokenizing text.
 
-This reproduces ``rouge_score.tokenize`` byte-for-byte so that the default
-tokenizer behaves identically to ``rouge_score``'s default tokenizer.
+This reproduces ``rouge_score.tokenize`` exactly, so the default tokenizer
+returns the same tokens as ``rouge_score``'s default tokenizer.
 """
 
 from __future__ import annotations
@@ -18,12 +18,30 @@ SPACES_RE = re.compile(SPACES_PATTERN)
 VALID_TOKEN_PATTERN = r"^[a-z0-9]+$"
 VALID_TOKEN_RE = re.compile(VALID_TOKEN_PATTERN)
 
+# The reference replaces every run of non-[a-z0-9] characters with a space,
+# splits on whitespace runs and drops tokens that are not [a-z0-9]+. The
+# survivors are exactly the maximal [a-z0-9]+ runs, which one findall returns.
+_TOKEN_RE = re.compile(r"[a-z0-9]+")
+
 
 def _ensure_str(s):
     """Mirror ``six.ensure_str``: decode bytes as UTF-8 so byte inputs behave
     exactly like ``rouge_score`` (which wraps these call sites in six.ensure_str)
     instead of raising."""
     return s.decode("utf-8") if isinstance(s, bytes) else s
+
+
+def _raw_tokens(text):
+    """Lowercased [a-z0-9]+ tokens of ``text``, before any stemming."""
+    # Lowercase BEFORE decoding bytes, like the reference: bytes.lower() is
+    # ASCII-only, and the order is observable for e.g. the Kelvin sign.
+    return _TOKEN_RE.findall(_ensure_str(text.lower()))
+
+
+def _stem_tokens(tokens, stem):
+    """Stem tokens longer than 3 characters, then drop invalid results."""
+    tokens = [_ensure_str(stem(x)) if len(x) > 3 else x for x in tokens]
+    return [x for x in tokens if VALID_TOKEN_RE.match(x)]
 
 
 def tokenize(text, stemmer):
@@ -39,17 +57,8 @@ def tokenize(text, stemmer):
     Returns:
         A list of string tokens extracted from input text.
     """
-    # Convert everything to lowercase.
-    text = text.lower()
-    # Replace any non-alpha-numeric characters with spaces.
-    text = NON_ALPHANUM_RE.sub(" ", _ensure_str(text))
-
-    tokens = SPACES_RE.split(text)
+    tokens = _raw_tokens(text)
     if stemmer:
         # Only stem words more than 3 characters long.
-        tokens = [_ensure_str(stemmer.stem(x)) if len(x) > 3 else x for x in tokens]
-
-    # One final check to drop any empty or invalid tokens.
-    tokens = [x for x in tokens if VALID_TOKEN_RE.match(x)]
-
+        tokens = _stem_tokens(tokens, stemmer.stem)
     return tokens

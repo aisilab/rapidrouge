@@ -21,14 +21,39 @@ scorer = rouge_scorer.RougeScorer(["rouge1", "rougeL"], use_stemmer=False)
 scorer.score("the quick brown fox", "quick brown the fox")["rougeL"].fmeasure  # 0.75
 ```
 
+## Threads and free-threaded Python
+
+rapidrouge supports free-threaded (no-GIL) Python 3.13t and 3.14t. CI runs the full parity
+suite on both builds, with the GIL off.
+
+- Many threads can share one `RougeScorer`. The scores stay identical to `rouge_score`.
+- With `use_stemmer=True`, the stem memo of a scorer holds at most 65,536 words. When several
+  threads add new words at the same time, the memo can grow past that limit, to at most the
+  limit times the number of threads.
+- `split_summaries=True` calls the nltk sentence splitter. The thread tests do not cover it.
+
 ## Benchmarks
 
-ROUGE-L is where the bit-parallel kernel pays off, and the win **grows with document length**. From ~10× on a sentence to **~900× on a 35k-token document** (115 ms vs ~104 s), with results identical to `rouge_score`:
+ROUGE-L is where the bit-parallel kernel pays off, and the win **grows with document length**. From ~10× on a sentence to **~900× on a 35k-token document** (113 ms vs ~104 s), with results identical to `rouge_score`:
 
-![rougeL speedup vs document length](docs/speedup_vs_length.png)
+![rapidrouge speedup over rouge_score vs document length, per rouge type](docs/speedup_vs_length.png)
 
-It's a memory win too: the reference fills an O(n·m) DP table (~9.8 GB at 35k tokens), while rapidrouge's LCS is O(n). `rouge1`/
-`rouge2` (n-gram counting) and `rougeLsum` (still a DP table) match the reference in both correctness *and* speed (~1×), as expected — only ROUGE-L rides the Hyyrö kernel. 
+It's a memory win too: the reference fills an O(n·m) DP table (~9.8 GB at 35k tokens), while rapidrouge's LCS is O(n).
+
+The other scores are faster too, with the same results:
+
+- **`rougeLsum`** uses the same bit-parallel kernel, extended to recover exactly the LCS that
+  `rouge_score`'s table backtrack picks (ties included): ~5–10× on multi-sentence text (see the
+  chart), and hundreds of times faster on long text without newlines (5k tokens: 1.5 s → 4.5 ms).
+- **`rouge1`/`rouge2`**: ~3.3× at every length, from a one-pass tokenizer and C-level n-gram
+  counting.
+- **`use_stemmer=True`**: Porter stems are memoized per scorer, so stemmed scoring is ~5–20×
+  faster than `rouge_score`; the more the vocabulary repeats, the bigger the win.
+
+(All four types together on ~80-token, 4-sentence summaries: ~5.6× unstemmed, ~12× stemmed.
+Chart and numbers: synthetic Zipf-distributed English text in newline-separated sentences,
+`use_stemmer=False` unless stated, identical scores asserted at every point, Python 3.15,
+Apple Silicon.)
 
 
 ## License
