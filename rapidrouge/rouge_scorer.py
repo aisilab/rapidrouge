@@ -166,10 +166,9 @@ def _create_ngrams(tokens, n):
     Returns:
         A Counter mapping each ngram to the number of occurrences.
     """
-    ngrams = collections.Counter()
-    for ngram in (tuple(tokens[i : i + n]) for i in range(len(tokens) - n + 1)):
-        ngrams[ngram] += 1
-    return ngrams
+    # zip over n staggered views yields every n-gram tuple in order; Counter
+    # tallies them in C. Same keys and counts as the reference's explicit loop.
+    return collections.Counter(zip(*[tokens[i:] for i in range(n)]))
 
 
 def _score_lcs(target_tokens, prediction_tokens):
@@ -311,11 +310,18 @@ def _score_ngrams(target_ngrams, prediction_ngrams):
     Returns:
         A Score object containing computed scores.
     """
+    # sum(min(count_t, count_p)) is symmetric, so walk the smaller Counter and
+    # probe the larger with dict.get (Counter.__missing__ is a Python call).
+    if len(target_ngrams) <= len(prediction_ngrams):
+        fewer, more = target_ngrams, prediction_ngrams
+    else:
+        fewer, more = prediction_ngrams, target_ngrams
+    lookup = more.get
     intersection_ngrams_count = 0
-    for ngram in target_ngrams.keys():
-        intersection_ngrams_count += min(
-            target_ngrams[ngram], prediction_ngrams[ngram]
-        )
+    for ngram, count in fewer.items():
+        other = lookup(ngram)
+        if other:
+            intersection_ngrams_count += count if count < other else other
     target_ngrams_count = sum(target_ngrams.values())
     prediction_ngrams_count = sum(prediction_ngrams.values())
 
