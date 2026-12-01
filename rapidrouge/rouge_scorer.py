@@ -31,11 +31,13 @@ from . import scoring, tokenizers
 from .lcs import lcs_ind_mask, lcs_length, match_masks, union_lcs_counts
 from .tokenize import _ensure_str
 
-# ROUGE-Lsum: `union_lcs_counts` scores many reference sentences in one
-# bit-vector ("lanes"). At this step every reference sentence is a lane of
-# one vector: no routing to `_union_lcs` yet.
-_LANE_MIN_SENTENCES = 1
-_LANE_MAX_SENTENCE = float("inf")
+# ROUGE-Lsum routing. `union_lcs_counts` scores many reference sentences in one
+# bit-vector ("lanes"); `_union_lcs` scores one reference sentence at a time.
+# Measured on Zipf text (Python 3.15): lanes are faster from 3 sentences up
+# (1.1-1.3x at 3, 2x at 10, 8x at 128 sentences), and for sentences up to about
+# 256 tokens (1.5x at 256, 0.85x at 512: one wide lane is cheaper to walk alone).
+_LANE_MIN_SENTENCES = 3
+_LANE_MAX_SENTENCE = 256
 # Reference tokens per lane bit-vector. Match masks are as wide as the vector,
 # so this bounds their memory: about 1 MB per block of ordinary text.
 _LANE_BLOCK_TOKENS = 4096
