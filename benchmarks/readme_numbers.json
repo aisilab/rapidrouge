@@ -1,0 +1,22 @@
+{
+ "python": "3.15.0",
+ "short_all_types": {
+  "rouge_score": 0.0013513999019778566,
+  "rapidrouge": 0.00019841633911710232,
+  "speedup": 6.810930531181108
+ },
+ "short_all_types_stemmed": {
+  "rouge_score": 0.0030949191095714923,
+  "rapidrouge": 0.00034133837925764965,
+  "speedup": 9.067011791356107
+ },
+ "flat_5k_rougeLsum": {
+  "rouge_score": 1.7255222080275416,
+  "rapidrouge": 0.00512341596186161,
+  "speedup": 336.79135578142035
+ },
+ "peak_mb_35k_rougeL": {
+  "rouge_score": 8555.609375,
+  "rapidrouge": 54.0625
+ }
+}

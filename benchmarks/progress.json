@@ -1,0 +1,153 @@
+{
+ "python": "3.15.0",
+ "branch": "ladder",
+ "rounds": 3,
+ "passes": 3,
+ "workloads": {
+  "long": {
+   "tokens": 4098,
+   "pairs": 4
+  },
+  "short": {
+   "tokens": 90,
+   "pairs": 256
+  }
+ },
+ "baseline": {
+  "long": 2.5036733124870807,
+  "short": 0.0031994542659958825
+ },
+ "steps": [
+  {
+   "kind": "kept",
+   "label": "Hyyr\u00f6 bit-parallel LCS length for rougeL (v0.2.0)",
+   "sha": "2f5675a",
+   "long": 1.3231804062379524,
+   "short": 0.0027233186838202528
+  },
+  {
+   "kind": "kept",
+   "label": "one-pass tokenizer (a single findall)",
+   "sha": "84d5b0a",
+   "long": 1.2942395210266113,
+   "short": 0.0025416743164896616
+  },
+  {
+   "kind": "kept",
+   "label": "n-grams counted by Counter(zip(...))",
+   "sha": "fffd143",
+   "long": 1.2696338334935717,
+   "short": 0.0025026401372088003
+  },
+  {
+   "kind": "kept",
+   "label": "drop tokens the other side lacks before the LCS sweep",
+   "sha": "7594b10",
+   "long": 1.270846281258855,
+   "short": 0.002498768878467672
+  },
+  {
+   "kind": "kept",
+   "label": "bit-parallel rougeLsum (the exact LCS, read from Hyyr\u00f6's vectors)",
+   "sha": "6cd8a0d",
+   "long": 0.21764212503330782,
+   "short": 0.0020574083628162043
+  },
+  {
+   "kind": "kept",
+   "label": "Porter stems memoized per scorer",
+   "sha": "cb9ecf8",
+   "long": 0.13969854172319174,
+   "short": 0.00036976823048462393
+  },
+  {
+   "kind": "kept",
+   "label": "rougeLsum walk-back jumps rows with one bit_length() (long sentences)",
+   "sha": "f2594d1",
+   "long": 0.13100604171631858,
+   "short": 0.000367265953173046
+  },
+  {
+   "kind": "kept",
+   "label": "match masks from position lists (references over 8k tokens)",
+   "sha": "1fa7f97",
+   "long": 0.13067481247708201,
+   "short": 0.00036923453535564477
+  },
+  {
+   "kind": "rejected",
+   "label": "lazy masking",
+   "sha": "1fa7f97",
+   "variant": "lazy_mask",
+   "experiment": "03_lcs_kernel.py",
+   "long": 0.13054384372662753,
+   "short": 0.00037219026489765383
+  },
+  {
+   "kind": "rejected",
+   "label": "+ skip steps without a carry",
+   "sha": "1fa7f97",
+   "variant": "carry_skip",
+   "experiment": "03_lcs_kernel.py",
+   "long": 0.1309748852509074,
+   "short": 0.00037269254335114965
+  },
+  {
+   "kind": "rejected",
+   "label": "+ bytearray match masks",
+   "sha": "1fa7f97",
+   "variant": "bytearray_masks",
+   "experiment": "03_lcs_kernel.py",
+   "long": 0.13131406251341105,
+   "short": 0.00037105533920112066
+  },
+  {
+   "kind": "rejected",
+   "label": "+ strip common prefix and suffix",
+   "sha": "1fa7f97",
+   "variant": "affix",
+   "experiment": "03_lcs_kernel.py",
+   "long": 0.13048295822227374,
+   "short": 0.00037315397275961004
+  },
+  {
+   "kind": "rejected",
+   "label": "sparse LCS (Hunt-Szymanski)",
+   "sha": "1fa7f97",
+   "variant": "hunt_szymanski",
+   "experiment": "08_sparse_lcs_rejected.py",
+   "long": 0.18113448953954503,
+   "short": 0.00037169758979871403
+  },
+  {
+   "kind": "kept",
+   "label": "lanes, every reference sentence in one big integer",
+   "sha": "5e5eac8",
+   "long": 0.02439891651738435,
+   "short": 0.0003522058905218728
+  },
+  {
+   "kind": "kept",
+   "label": "lanes in 4096-token blocks (bounds mask memory)",
+   "sha": "b35a110",
+   "long": 0.025023593741934747,
+   "short": 0.00035112483601551503
+  },
+  {
+   "kind": "kept",
+   "label": "route long or lone sentences to the one-sentence kernel",
+   "sha": "7b969da",
+   "long": 0.02487320825457573,
+   "short": 0.0003502825511532137
+  },
+  {
+   "kind": "rejected",
+   "label": "shared-vocabulary projection",
+   "sha": "7b969da",
+   "variant": "projection",
+   "experiment": "09_common_projection.py",
+   "long": 0.024584364786278456,
+   "short": 0.0003608110355344252
+  }
+ ]
+}
