@@ -33,10 +33,12 @@ from .tokenize import _ensure_str
 
 # ROUGE-Lsum: `union_lcs_counts` scores many reference sentences in one
 # bit-vector ("lanes"). At this step every reference sentence is a lane of
-# one vector: no routing to `_union_lcs` and no blocks yet.
+# one vector: no routing to `_union_lcs` yet.
 _LANE_MIN_SENTENCES = 1
 _LANE_MAX_SENTENCE = float("inf")
-_LANE_BLOCK_TOKENS = float("inf")
+# Reference tokens per lane bit-vector. Match masks are as wide as the vector,
+# so this bounds their memory: about 1 MB per block of ordinary text.
+_LANE_BLOCK_TOKENS = 4096
 
 
 class RougeScorer(scoring.BaseScorer):
