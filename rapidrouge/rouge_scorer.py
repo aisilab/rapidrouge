@@ -310,11 +310,15 @@ def _union_lcs(ref, c_list):
 
 def _mask_indices(mask):
     """Indices of the set bits of ``mask``, ascending."""
+    # bin() and str.find() run in C, so the cost is linear in the width of
+    # the mask. Removing the lowest bit in a loop is O(width) per set bit.
+    bits = bin(mask)[:1:-1]  # bits[i] is bit i
+    find = bits.find
     indices = []
-    while mask:
-        lowest = mask & -mask
-        indices.append(lowest.bit_length() - 1)
-        mask ^= lowest
+    i = find("1")
+    while i >= 0:
+        indices.append(i)
+        i = find("1", i + 1)
     return indices
 
 

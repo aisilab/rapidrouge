@@ -99,6 +99,12 @@ def lcs_ind_mask(ref, can, ref_masks=None) -> int:
     O(n*m) table. Each diagonal step lowers ``t`` by one and every other step
     keeps it, so the walk stops once it has found ``LCS length`` matches.
 
+    Within column ``j`` the walk moves up until it reaches a row that matches
+    ``can[j-1]`` or a row whose bit in ``V_j`` is clear, and both of these
+    leave column ``j``. One ``bit_length()`` finds that row, so the walk costs
+    one step per column instead of one per row. This keeps a long ``ref``
+    linear: each step reads ``V_j``, which is ``len(ref)`` bits wide.
+
     Args:
         ref: reference token list (the DP rows; result indices refer to it).
         can: candidate token list (the DP columns).
@@ -126,15 +132,21 @@ def lcs_ind_mask(ref, can, ref_masks=None) -> int:
     i = rows_count
     j = len(can)
     while remaining:
-        if ref[i - 1] == can[j - 1]:
+        token = can[j - 1]
+        if ref[i - 1] != token and (columns[j] >> (i - 1)) & 1:
+            # t[i-1][j] == t[i][j]: the reference moves up (t[i-1][j] > 0, so
+            # i - 1 >= 1). If it must move up again, it continues to the first
+            # row that matches `token` or has a clear bit in V_j: jump there
+            # (t[i][j] == remaining > 0 guarantees one).
             i -= 1
-            j -= 1
+            if ref[i - 1] != token and (columns[j] >> (i - 1)) & 1:
+                exits = (all_ones ^ columns[j]) | (get(token) or 0)
+                i = (exits & ((1 << i) - 1)).bit_length()
+        if ref[i - 1] == token:
+            i -= 1  # the reference takes the diagonal
             result |= 1 << i
             remaining -= 1
-        elif (columns[j] >> (i - 1)) & 1:
-            i -= 1  # t[i-1][j] == t[i][j]: the reference moves up
-        else:
-            j -= 1  # t[i-1][j] == t[i][j] - 1: the reference moves left
+        j -= 1  # diagonal, or t[i-1][j] == t[i][j] - 1: the reference moves left
     return result
 
 
