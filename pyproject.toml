@@ -1,6 +1,6 @@
 [project]
 name = "rapidrouge"
-version = "0.2.0"
+version = "0.3.0"
 description = "Fast pure-Python drop-in replacement for rouge-score with a bit-parallel ROUGE-L"
 readme = "README.md"
 # 3.10 floor is LOAD-BEARING: _pure.lcs_length uses int.bit_count(), added in 3.10.
@@ -21,6 +21,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Programming Language :: Python :: Free Threading :: 3 - Stable",
     "Topic :: Text Processing :: Linguistic",
     "Typing :: Typed",
@@ -36,9 +37,9 @@ aggregate = ["numpy>=1.21"]
 full = ["nltk>=3.8", "numpy>=1.21"]
 
 [project.urls]
-Homepage = "https://github.com/williambrach/rapidrouge"
-Source = "https://github.com/williambrach/rapidrouge"
-Issues = "https://github.com/williambrach/rapidrouge/issues"
+Homepage = "https://github.com/aisilab/rapidrouge"
+Source = "https://github.com/aisilab/rapidrouge"
+Issues = "https://github.com/aisilab/rapidrouge/issues"
 
 [dependency-groups]              # PEP 735 — dev-only, never published
 # `uv sync` installs the editable package + the test toolchain (the common case).
@@ -89,7 +90,7 @@ select = ["E", "F", "W", "I"]
 # repo has history so each bump also creates the `v<x>` tag that fires release.yml.
 # ---------------------------------------------------------------------------
 [tool.bumpversion]
-current_version = "0.2.0"
+current_version = "0.3.0"
 allow_dirty = true
 commit = false
 tag = false
