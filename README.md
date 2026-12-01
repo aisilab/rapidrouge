@@ -24,7 +24,7 @@ rapidrouge has no runtime dependencies. Extras: `rapidrouge[stemmer]` (nltk, for
 
 > **Built with AI.** An AI coding agent wrote this code. The reason to trust it is the checks,
 > not the author: 60 tests check rapidrouge against `rouge_score` 0.1.2 and a plain DP oracle
-> (Hypothesis property tests included), CI runs them on Python 3.10 to 3.15 and on free-threaded
+> (Hypothesis property tests included), CI runs them on Python 3.10 to 3.14 and on free-threaded
 > 3.13t and 3.14t, and every benchmark below asserts identical scores before it reports a time.
 
 ## How fast
