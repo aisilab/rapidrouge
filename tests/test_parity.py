@@ -183,6 +183,183 @@ def test_summary_level_lcs_single_sentence_shortcut(r, c):
     assert rouge_scorer._summary_level_lcs([r], [c]) == rs._summary_level_lcs([r], [c])
 
 
+# --------------------------------------------------------------------------- #
+# lane kernel: many reference sentences in one bit-vector
+# --------------------------------------------------------------------------- #
+lane_sentences = st.lists(st.lists(st.sampled_from("abcde"), max_size=14), max_size=8)
+tie_sentences = st.lists(st.lists(st.sampled_from("ab"), max_size=12), max_size=8)
+# Tokens that only one side has: rows and columns that never match.
+ref_side_sentences = st.lists(st.lists(st.sampled_from("abcXY"), max_size=14), max_size=8)
+can_side_sentences = st.lists(st.lists(st.sampled_from("abc12"), max_size=14), max_size=8)
+# None keeps every V_j vector. A small budget makes the walk use checkpoints.
+column_budgets = st.sampled_from([None, 0, 1, 2, 5, 9, 30])
+
+
+def _reference_union_counts(refs, cands):
+    """What union_lcs_counts must return, from rouge_score's own _union_lcs."""
+    counts = collections.Counter()
+    for r in refs:
+        counts.update(rs._union_lcs(r, cands))
+    return dict(counts)
+
+
+@given(lane_sentences, lane_sentences, column_budgets)
+@settings(max_examples=3000, deadline=None)
+def test_union_lcs_counts_matches_reference(refs, cands, column_bytes):
+    got = _pure.union_lcs_counts(refs, cands, column_bytes=column_bytes)
+    assert got == _reference_union_counts(refs, cands)
+
+
+@given(tie_sentences, tie_sentences, column_budgets)
+@settings(max_examples=3000, deadline=None)
+def test_union_lcs_counts_matches_reference_small_alphabet(refs, cands, column_bytes):
+    got = _pure.union_lcs_counts(refs, cands, column_bytes=column_bytes)
+    assert got == _reference_union_counts(refs, cands)
+
+
+@given(ref_side_sentences, can_side_sentences, column_budgets)
+@settings(max_examples=2000, deadline=None)
+def test_union_lcs_counts_matches_reference_one_sided_tokens(refs, cands, column_bytes):
+    got = _pure.union_lcs_counts(refs, cands, column_bytes=column_bytes)
+    assert got == _reference_union_counts(refs, cands)
+
+
+def test_union_lcs_counts_adds_to_given_counts():
+    counts = {"a": 5, "z": 1}
+    assert _pure.union_lcs_counts([["a", "b"], []], [["a", "b"]], counts) is counts
+    assert counts == {"a": 6, "b": 1, "z": 1}
+    # Counts of separate reference sentences add up, whatever the split.
+    refs = [list("abca"), list("bcab"), list("cc"), list("abc")]
+    cands = [list("acb"), list("bca")]
+    split = _pure.union_lcs_counts(refs[:1], cands)
+    _pure.union_lcs_counts(refs[1:], cands, split)
+    assert split == _pure.union_lcs_counts(refs, cands) == _reference_union_counts(refs, cands)
+    for refs, cands in (([], [["a"]]), ([[], []], [["a"]]), ([["a"]], []), ([["a"]], [[]])):
+        assert _pure.union_lcs_counts(refs, cands) == {}
+
+
+def test_union_lcs_counts_checkpoints_at_segment_boundaries():
+    # A candidate sentence of n tokens walks back in segments of isqrt(n) + 1.
+    # Lengths around perfect squares put the last segment at every size.
+    rng = random.Random(12)
+    for _ in range(200):
+        alphabet = rng.choice(["ab", "abcde", "abcdefghijklmnop"])
+        refs = [[rng.choice(alphabet) for _ in range(rng.randint(1, 20))]
+                for _ in range(rng.randint(1, 6))]
+        n = rng.choice([1, 2, 3, 4, 8, 9, 10, 15, 16, 17, 24, 25, 26, 99, 100, 101, 144])
+        cands = [[rng.choice(alphabet + "Z") for _ in range(n)],
+                 [rng.choice(alphabet) for _ in range(rng.randint(0, 6))]]
+        want = _reference_union_counts(refs, cands)
+        for column_bytes in (0, 1, 7, 64, None):
+            assert _pure.union_lcs_counts(refs, cands, column_bytes=column_bytes) == want
+
+
+def _check_lane_plan(refs, blocks, alone):
+    """Every sentence with a token is planned exactly once, within the limits."""
+    planned = [id(r) for block in blocks for r in block] + [id(r) for r in alone]
+    assert sorted(planned) == sorted(id(r) for r in refs if r)
+    for block in blocks:
+        assert len(block) >= rouge_scorer._LANE_MIN_SENTENCES
+        assert all(len(r) <= rouge_scorer._LANE_MAX_SENTENCE for r in block)
+        assert sum(map(len, block)) <= rouge_scorer._LANE_BLOCK_TOKENS or len(block) == 1
+
+
+def test_lane_plan_limits_are_inclusive(monkeypatch):
+    # A sentence of exactly _LANE_MAX_SENTENCE tokens gets a lane, a block holds
+    # exactly _LANE_BLOCK_TOKENS tokens, and _LANE_MIN_SENTENCES sentences are
+    # enough for a block. One more token, or one sentence fewer, goes alone.
+    monkeypatch.setattr(rouge_scorer, "_LANE_MAX_SENTENCE", 4)
+    monkeypatch.setattr(rouge_scorer, "_LANE_BLOCK_TOKENS", 10)
+    monkeypatch.setattr(rouge_scorer, "_LANE_MIN_SENTENCES", 3)
+
+    def plan(*lengths):
+        blocks, alone = rouge_scorer._lane_plan([["a"] * n for n in lengths])
+        return [[len(r) for r in block] for block in blocks], [len(r) for r in alone]
+
+    assert plan(4, 4, 2) == ([[4, 4, 2]], [])
+    assert plan(5, 4, 4, 2) == ([[4, 4, 2]], [5])
+    assert plan(4, 4, 2, 1) == ([[4, 4, 2]], [1])
+    assert plan(4, 4) == ([], [4, 4])
+    assert plan(4, 4, 3, 1, 1, 1) == ([[3, 1, 1, 1]], [4, 4])
+    assert plan(0, 4, 0, 4, 2, 0) == ([[4, 4, 2]], [])
+    assert plan() == ([], [])
+
+
+# (longest lane sentence, tokens per block, fewest sentences per block,
+#  column budget, routes that the random sets must take)
+LANE_ROUTES = [
+    # The shipped limits: these sets are small, so one block or no block.
+    (256, 4096, 3, None, ("lanes only", "alone only")),
+    # Tiny limits: several blocks, long sentences alone, every walk by checkpoints.
+    (6, 12, 3, 0, ("lanes only", "alone only", "both", "several blocks")),
+    (6, 12, 2, 40, ("lanes only", "alone only", "both", "several blocks")),
+    # One-sentence blocks go to the lane kernel too.
+    (3, 5, 1, 1, ("lanes only", "alone only", "both", "several blocks")),
+]
+
+
+@pytest.mark.parametrize("max_sentence, block_tokens, min_sentences, column_bytes, routes",
+                         LANE_ROUTES)
+def test_summary_level_lcs_routes_match_reference(
+    monkeypatch, max_sentence, block_tokens, min_sentences, column_bytes, routes
+):
+    monkeypatch.setattr(rouge_scorer, "_LANE_MAX_SENTENCE", max_sentence)
+    monkeypatch.setattr(rouge_scorer, "_LANE_BLOCK_TOKENS", block_tokens)
+    monkeypatch.setattr(rouge_scorer, "_LANE_MIN_SENTENCES", min_sentences)
+    if column_bytes is not None:
+        monkeypatch.setattr(_pure, "_COLUMN_BYTES", column_bytes)
+    rng = random.Random(max_sentence * 1000 + block_tokens)
+    taken = collections.Counter()
+    for _ in range(1500):
+        alphabet = rng.choice(["ab", "abcde", "abcdefghijklmnop"])
+        # Many short sentences, a mix, or mostly short with a few long ones.
+        lengths = rng.choice([[1, 2, 3], [0, 1, 2, 4, 7, 12, 20], [1, 2, 2, 3, 30]])
+        refs = [[rng.choice(alphabet) for _ in range(rng.choice(lengths))]
+                for _ in range(rng.randint(0, 12))]
+        cands = [[rng.choice(alphabet) for _ in range(rng.choice([0, 1, 3, 9, 30]))]
+                 for _ in range(rng.randint(0, 6))]
+        assert rouge_scorer._summary_level_lcs(refs, cands) == rs._summary_level_lcs(refs, cands)
+        blocks, alone = rouge_scorer._lane_plan(refs)
+        _check_lane_plan(refs, blocks, alone)
+        taken["lanes only"] += bool(blocks) and not alone
+        taken["alone only"] += bool(alone) and not blocks
+        taken["both"] += bool(blocks) and bool(alone)
+        taken["several blocks"] += len(blocks) > 1
+    # Guard the coverage itself: each named route must really have been taken.
+    assert all(taken[route] >= 50 for route in routes), taken
+
+
+def test_lane_kernel_matches_one_sentence_kernel_at_real_sizes(monkeypatch):
+    # The shipped limits, crossed for real: several 4096-token blocks, sentences
+    # longer than _LANE_MAX_SENTENCE, and a candidate line long enough for
+    # checkpoints. rouge_score needs minutes for this, so the oracle is the
+    # one-sentence kernel, which the tests above hold to rouge_score.
+    rng = random.Random(8)
+
+    def sentence(length):
+        return [f"w{int(rng.paretovariate(1.0))}" for _ in range(length)]
+
+    refs = [sentence(rng.randint(5, 40)) for _ in range(400)]
+    refs.insert(7, sentence(rouge_scorer._LANE_MAX_SENTENCE + 1))
+    refs.insert(200, sentence(700))
+    refs.append([])
+    cands = [[t for t in r if rng.random() < 0.8] for r in refs[::9]]
+    cands.append(sentence(9000))
+    cands.append(sentence(30))
+
+    blocks, alone = rouge_scorer._lane_plan(refs)
+    _check_lane_plan(refs, blocks, alone)
+    assert len(blocks) >= 2 and len(alone) >= 2
+    full_block_bytes = max(sum(map(len, block)) for block in blocks) // 8
+    assert 9000 * full_block_bytes > _pure._COLUMN_BYTES  # the long line uses checkpoints
+
+    got = rouge_scorer._summary_level_lcs(refs, cands)
+    monkeypatch.setattr(rouge_scorer, "_LANE_MIN_SENTENCES", 10**9)  # every sentence alone
+    assert rouge_scorer._lane_plan(refs)[0] == []
+    assert got == rouge_scorer._summary_level_lcs(refs, cands)
+    assert got.fmeasure > 0
+
+
 @given(small_tokens, st.integers(min_value=1, max_value=5))
 @settings(max_examples=1000, deadline=None)
 def test_create_ngrams_matches_reference(tokens, n):
