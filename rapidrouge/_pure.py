@@ -11,11 +11,14 @@ program, but runs in O(n*m / w) word operations by treating CPython's
 arbitrary-precision ``int`` as a bit-vector (Hyyrö 2004). The classic DP,
 ``_lcs_length_dp``, ships alongside as a tiny, dependency-free reference oracle
 used by the test suite.
+
+`lcs_ind_mask(ref, can)` is the same kernel extended to recover the *exact* LCS
+that ``rouge_score``'s DP-table backtrack picks (used by ROUGE-Lsum).
 """
 
 from __future__ import annotations
 
-__all__ = ["lcs_length", "match_masks", "_lcs_length_dp"]
+__all__ = ["lcs_length", "lcs_ind_mask", "match_masks", "_lcs_length_dp"]
 
 
 def match_masks(seq) -> dict:
@@ -72,6 +75,67 @@ def lcs_length(a, b) -> int:
 
     # Each ZERO bit remaining in `row` accounts for one unit of LCS length.
     return len(shorter) - row.bit_count()
+
+
+def lcs_ind_mask(ref, can, ref_masks=None) -> int:
+    """Bitmask of the ``ref`` indices in the LCS that ``rouge_score`` picks.
+
+    Bit ``i`` of the result is set iff ``ref[i]`` is in the LCS that
+    ``rouge_score.rouge_scorer.lcs_ind(ref, can)`` returns. The result is
+    identical, including how ties are broken.
+
+    The reference fills the full DP table ``t`` (rows = ``ref``, cols = ``can``)
+    and walks back from ``(len(ref), len(can))``:
+
+    * if ``ref[i-1] == can[j-1]``: take the diagonal (``i-1`` is in the LCS);
+    * elif ``t[i][j-1] > t[i-1][j]``: move left (``j -= 1``);
+    * else: move up (``i -= 1``).
+
+    In the non-match case ``t[i][j] = max(t[i-1][j], t[i][j-1])`` and adjacent
+    cells differ by at most 1, so ``t[i][j-1] > t[i-1][j]`` holds exactly when
+    ``t[i][j] - t[i-1][j] == 1``. Hyyrö's vector ``V_j`` (after sweeping
+    ``can[:j]``) has bit ``i-1`` CLEAR exactly when that vertical difference is
+    1. Keeping every ``V_j`` therefore reproduces the reference walk without the
+    O(n*m) table. Each diagonal step lowers ``t`` by one and every other step
+    keeps it, so the walk stops once it has found ``LCS length`` matches.
+
+    Args:
+        ref: reference token list (the DP rows; result indices refer to it).
+        can: candidate token list (the DP columns).
+        ref_masks: optional precomputed ``match_masks(ref)``, so that one
+            reference can be matched against many candidates cheaply.
+    """
+    rows_count = len(ref)
+    if not rows_count or not can:
+        return 0
+    get = (match_masks(ref) if ref_masks is None else ref_masks).get
+
+    all_ones = (1 << rows_count) - 1
+    row = all_ones
+    columns = [row]  # columns[j] is V_j; V_0 has every bit set
+    append = columns.append
+    for token in can:
+        matches = get(token)
+        if matches:
+            carry = row & matches
+            row = ((row + carry) | (row - carry)) & all_ones
+        append(row)
+
+    remaining = rows_count - row.bit_count()  # the LCS length
+    result = 0
+    i = rows_count
+    j = len(can)
+    while remaining:
+        if ref[i - 1] == can[j - 1]:
+            i -= 1
+            j -= 1
+            result |= 1 << i
+            remaining -= 1
+        elif (columns[j] >> (i - 1)) & 1:
+            i -= 1  # t[i-1][j] == t[i][j]: the reference moves up
+        else:
+            j -= 1  # t[i-1][j] == t[i][j] - 1: the reference moves left
+    return result
 
 
 def _lcs_length_dp(a, b) -> int:

@@ -7,11 +7,12 @@ same ``score(target, prediction)`` signature, same return type (a dict mapping
 each rouge type to a :class:`scoring.Score` namedtuple). Results are bit-identical
 to ``rouge_score`` 0.1.2.
 
-The one internal difference: ROUGE-L's LCS *length* is computed with the Hyyrö
-bit-parallel algorithm (:func:`rapidrouge.lcs.lcs_length`) instead of the classic
-O(n*m) DP table — an identical length, computed far faster on long documents.
-ROUGE-Lsum still uses the DP table because it needs the actual LCS index set to
-form the summary-level union; its results are unchanged.
+The internal difference: both LCS-based scores use the Hyyrö bit-parallel
+algorithm instead of the classic O(n*m) DP table. ROUGE-L needs only the LCS
+*length* (:func:`rapidrouge.lcs.lcs_length`). ROUGE-Lsum needs the actual LCS
+index set to form the summary-level union; :func:`rapidrouge.lcs.lcs_ind_mask`
+recovers exactly the LCS that ``rouge_score``'s table backtrack picks, ties
+included. Results are unchanged; both are computed far faster.
 
 Supported rouge types:
     rougeN (e.g. ``rouge1``, ``rouge2``): n-gram based scoring.
@@ -25,7 +26,7 @@ import collections
 import re
 
 from . import scoring, tokenizers
-from .lcs import lcs_length
+from .lcs import lcs_ind_mask, lcs_length, match_masks
 from .tokenize import _ensure_str
 
 
@@ -198,7 +199,11 @@ def _score_lcs(target_tokens, prediction_tokens):
 
 
 def _lcs_table(ref, can):
-    """Create 2-d LCS score table (used only by rougeLsum)."""
+    """Create 2-d LCS score table.
+
+    Kept for API compatibility and as a test oracle; the scorer no longer uses
+    it (see :func:`lcs_ind`).
+    """
     rows = len(ref)
     cols = len(can)
     lcs_table = [[0] * (cols + 1) for _ in range(rows + 1)]
@@ -212,7 +217,11 @@ def _lcs_table(ref, can):
 
 
 def _backtrack_norec(t, ref, can):
-    """Read out LCS (used only by rougeLsum)."""
+    """Read out LCS from a :func:`_lcs_table`.
+
+    Kept for API compatibility and as a test oracle; the scorer no longer uses
+    it (see :func:`lcs_ind`).
+    """
     i = len(ref)
     j = len(can)
     lcs = []
@@ -255,17 +264,24 @@ def _summary_level_lcs(ref_sent, can_sent):
     for s in can_sent:
         token_cnts_c.update(s)
 
-    hits = 0
-    for r in ref_sent:
-        lcs = _union_lcs(r, can_sent)
-        # Prevent double-counting:
-        # The paper describes just computing hits += len(_union_lcs()), but the
-        # implementation prevents double counting; we replicate version 1.5.5.
-        for t in lcs:
-            if token_cnts_c[t] > 0 and token_cnts_r[t] > 0:
-                hits += 1
-                token_cnts_c[t] -= 1
-                token_cnts_r[t] -= 1
+    if len(ref_sent) == 1 and len(can_sent) == 1:
+        # One sentence on each side: the union is that one LCS, and an LCS never
+        # uses a token more often than either sentence contains it, so the
+        # double-counting guard below never fires. hits is the LCS length, which
+        # the O(n)-memory length kernel computes without keeping V_j vectors.
+        hits = lcs_length(ref_sent[0], can_sent[0])
+    else:
+        hits = 0
+        for r in ref_sent:
+            lcs = _union_lcs(r, can_sent)
+            # Prevent double-counting:
+            # The paper describes just computing hits += len(_union_lcs()), but
+            # the implementation prevents double counting; we replicate v1.5.5.
+            for t in lcs:
+                if token_cnts_c[t] > 0 and token_cnts_r[t] > 0:
+                    hits += 1
+                    token_cnts_c[t] -= 1
+                    token_cnts_r[t] -= 1
 
     recall = hits / m
     precision = hits / n
@@ -283,8 +299,23 @@ def _union_lcs(ref, c_list):
     Returns:
         List of tokens in ref representing the union LCS.
     """
-    lcs_list = [lcs_ind(ref, c) for c in c_list]
-    return [ref[i] for i in _find_union(lcs_list)]
+    # Match masks of `ref` are shared by every candidate sentence, and the union
+    # of the per-candidate LCS index sets is a bitwise OR of their masks.
+    ref_masks = match_masks(ref)
+    union = 0
+    for c in c_list:
+        union |= lcs_ind_mask(ref, c, ref_masks)
+    return [ref[i] for i in _mask_indices(union)]
+
+
+def _mask_indices(mask):
+    """Indices of the set bits of ``mask``, ascending."""
+    indices = []
+    while mask:
+        lowest = mask & -mask
+        indices.append(lowest.bit_length() - 1)
+        mask ^= lowest
+    return indices
 
 
 def _find_union(lcs_list):
@@ -293,9 +324,12 @@ def _find_union(lcs_list):
 
 
 def lcs_ind(ref, can):
-    """Returns one of the longest lcs (as ref indices)."""
-    t = _lcs_table(ref, can)
-    return _backtrack_norec(t, ref, can)
+    """Returns one of the longest lcs (as ref indices).
+
+    Identical to ``rouge_score``'s ``lcs_ind`` (the same LCS, ties included),
+    computed bit-parallel instead of with an O(n*m) table.
+    """
+    return _mask_indices(lcs_ind_mask(ref, can))
 
 
 def _score_ngrams(target_ngrams, prediction_ngrams):
