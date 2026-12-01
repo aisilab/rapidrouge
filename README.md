@@ -21,6 +21,17 @@ scorer = rouge_scorer.RougeScorer(["rouge1", "rougeL"], use_stemmer=False)
 scorer.score("the quick brown fox", "quick brown the fox")["rougeL"].fmeasure  # 0.75
 ```
 
+## Threads and free-threaded Python
+
+rapidrouge supports free-threaded (no-GIL) Python 3.13t and 3.14t. CI runs the full parity
+suite on both builds, with the GIL off.
+
+- Many threads can share one `RougeScorer`. The scores stay identical to `rouge_score`.
+- With `use_stemmer=True`, the stem memo of a scorer holds at most 65,536 words. When several
+  threads add new words at the same time, the memo can grow past that limit, to at most the
+  limit times the number of threads.
+- `split_summaries=True` calls the nltk sentence splitter. The thread tests do not cover it.
+
 ## Benchmarks
 
 ROUGE-L is where the bit-parallel kernel pays off, and the win **grows with document length**. From ~10× on a sentence to **~900× on a 35k-token document** (113 ms vs ~104 s), with results identical to `rouge_score`:

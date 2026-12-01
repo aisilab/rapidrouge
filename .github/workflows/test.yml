@@ -29,7 +29,9 @@ jobs:
       fail-fast: false
       matrix:
         # Keep in sync with the classifiers in pyproject.toml. 3.10 is the floor.
-        python: ["3.10", "3.11", "3.12", "3.13"]
+        # "t" is a free-threaded (no-GIL) build. "+gil" stops uv from picking a
+        # free-threaded 3.14 when one is installed.
+        python: ["3.10", "3.11", "3.12", "3.13", "3.14+gil", "3.13t", "3.14t"]
     env:
       UV_PYTHON: ${{ matrix.python }}
     steps:

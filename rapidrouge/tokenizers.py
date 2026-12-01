@@ -21,6 +21,12 @@ from . import tokenize
 # _STEM_CACHE_MAX_LEN characters (enough for a sha256 hex digest) are
 # memoized, so a full memo holds at most about 20 MB. Longer tokens (e.g.
 # base64 blobs, DNA strings) are stemmed on every call.
+#
+# Threads can share one tokenizer, also without the GIL. The memo dict only
+# gets new keys, and an overflow replaces the dict instead of clearing it, so
+# a thread always finds the stems it checked for. Threads that add stems at
+# the same time can each pass the size check first, so n threads can fill one
+# memo to at most n * _STEM_CACHE_MAX entries.
 _STEM_CACHE_MAX = 1 << 16
 _STEM_CACHE_MAX_LEN = 64
 

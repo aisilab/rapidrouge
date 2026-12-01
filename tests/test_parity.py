@@ -9,6 +9,9 @@ import collections
 import itertools
 import pickle
 import random
+import sys
+import sysconfig
+import threading
 
 import pytest
 from hypothesis import given, settings
@@ -427,3 +430,97 @@ def test_bootstrap_aggregator_matches_reference():
     assert {k: tuple(map(tuple, v)) for k, v in a.items()} == {
         k: tuple(map(tuple, v)) for k, v in b.items()
     }
+
+
+# --------------------------------------------------------------------------- #
+# threads (free-threaded builds run these without the GIL)
+# --------------------------------------------------------------------------- #
+FREE_THREADED = bool(sysconfig.get_config_var("Py_GIL_DISABLED"))
+THREADS = 8
+
+
+def _run_in_threads(work, n=THREADS):
+    """Run ``work(k)`` for each k in ``range(n)``, in n threads that start together."""
+    barrier = threading.Barrier(n)
+    results, errors = [None] * n, []
+
+    def run(k):
+        try:
+            barrier.wait()
+            results[k] = work(k)
+        except BaseException as exc:  # collect it here, fail the test below
+            errors.append(exc)
+
+    old_interval = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)  # with the GIL: switch threads as often as possible
+    try:
+        threads = [threading.Thread(target=run, args=(k,)) for k in range(n)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+    finally:
+        sys.setswitchinterval(old_interval)
+    assert not errors, errors
+    return results
+
+
+@pytest.mark.skipif(not FREE_THREADED, reason="needs a free-threaded (no-GIL) build")
+def test_free_threaded_build_runs_without_gil():
+    # An extension module that does not support free threading turns the GIL
+    # back on when it is imported. Then the thread tests below stop testing
+    # free threading, so fail here instead.
+    assert not sys._is_gil_enabled()
+
+
+def _thread_docs(seed, count):
+    # Shared words (threads read the same memo entries) plus words that are
+    # new to the memo (threads add entries at the same time).
+    rng = random.Random(seed)
+    docs = []
+    for i in range(count):
+        new_words = " ".join(f"word{seed}a{i}b{j}ing" for j in range(rng.randint(0, 4)))
+        docs.append(_doc(rng) + "\n" + new_words)
+    return docs
+
+
+@pytest.mark.parametrize("use_stemmer", [False, True])
+def test_threads_share_one_scorer(use_stemmer):
+    types = ["rouge1", "rouge2", "rougeL", "rougeLsum"]
+    work = [list(zip(_thread_docs(2 * k, 100), _thread_docs(2 * k + 1, 100)))
+            for k in range(THREADS)]
+    theirs = rs.RougeScorer(types, use_stemmer=use_stemmer)
+    expected = [[theirs.score(t, p) for t, p in pairs] for pairs in work]
+
+    ours = rouge_scorer.RougeScorer(types, use_stemmer=use_stemmer)
+    assert _run_in_threads(lambda k: [ours.score(t, p) for t, p in work[k]]) == expected
+
+
+def test_threads_share_one_stem_memo_past_its_limit(monkeypatch, porter):
+    # A small memo makes the threads fill it, overflow it and replace it at the
+    # same time. Some tokens are too long for the memo.
+    limit = 40
+    monkeypatch.setattr(tokenizers, "_STEM_CACHE_MAX", limit)
+    stems = ["run", "jump", "walk", "talk", "sing", "play", "read", "cook"]
+    pool = [s + mid + end for s in stems for mid in ("", "er", "li")
+            for end in ("ing", "ed", "s", "ies", "ness")]
+    pool.append("z" * (tokenizers._STEM_CACHE_MAX_LEN + 1) + "ing")
+    rng = random.Random(11)
+    texts = [[" ".join(rng.choices(pool, k=rng.randint(1, 30))) for _ in range(200)]
+             for _ in range(THREADS)]
+    expected = [[rs_tokenize.tokenize(text, porter) for text in batch] for batch in texts]
+
+    tok = tokenizers.DefaultTokenizer(use_stemmer=True)
+    sizes = []
+
+    def work(k):
+        out = []
+        for text in texts[k]:
+            out.append(tok.tokenize(text))
+            sizes.append(len(tok._stem_memo[1]))
+        return out
+
+    assert _run_in_threads(work) == expected
+    # Threads can all pass the size check before any of them adds its stems,
+    # so n threads can fill one memo to at most n times the limit.
+    assert max(sizes) <= THREADS * limit
