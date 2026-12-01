@@ -63,8 +63,10 @@ def bench():
             pairs = [make_pair(n, seed) for seed in range(n_pairs)]
             # The first rouge_score run sets the number of runs for both libraries.
             first, ref_scores = _run(ref, pairs)
-            runs = max(1, min(MAX_RUNS, int(BUDGET / first)))
-            t_ref = min(first, _best(ref, pairs, runs - 1)[0]) / len(pairs)
+            runs_in_budget = int(BUDGET / first)
+            runs = max(1, min(MAX_RUNS, runs_in_budget))
+            best_later, _ = _best(ref, pairs, runs - 1)
+            t_ref = min(first, best_later) / len(pairs)
             t_rapid, rapid_scores = _best(rapid, pairs, runs)
             t_rapid /= len(pairs)
             assert rapid_scores == ref_scores, (rouge_type, n)
@@ -113,7 +115,9 @@ def plot():
 
     for rouge_type in data["types"]:
         color, marker = STYLE[rouge_type]
-        speedup = [r / f for r, f in zip(data["reference"][rouge_type], data["rapid"][rouge_type])]
+        reference_times = data["reference"][rouge_type]
+        rapid_times = data["rapid"][rouge_type]
+        speedup = [r / f for r, f in zip(reference_times, rapid_times)]
         ax.plot(lengths, speedup, color=color, lw=2, marker=marker, ms=6.5,
                 mec=SURFACE, mew=1.2, label=rouge_type, zorder=3)
         last = speedup[-1]
@@ -126,8 +130,15 @@ def plot():
     ax.set_yscale("log")
     ax.xaxis.set_major_locator(FixedLocator(lengths))
     ax.xaxis.set_minor_locator(NullLocator())
-    ax.xaxis.set_major_formatter(FuncFormatter(
-        lambda x, _: "35k" if x >= 30000 else (f"{x / 1024:g}k" if x >= 1024 else f"{x:g}")))
+
+    def length_label(x, _):
+        if x >= 30000:
+            return "35k"
+        if x >= 1024:
+            return f"{x / 1024:g}k"
+        return f"{x:g}"
+
+    ax.xaxis.set_major_formatter(FuncFormatter(length_label))
     ax.yaxis.set_major_formatter(FuncFormatter(lambda y, _: f"{y:g}×"))
     ax.yaxis.set_minor_locator(NullLocator())
     ax.set_ylim(0.6, None)
@@ -147,14 +158,15 @@ def plot():
     for t in legend.get_texts():
         t.set_color(TEXT)
 
-    fig.text(0.01, 0.01,
-             f"use_stemmer=False · identical scores asserted at every point · "
-             f"Python {data['python']} · synthetic multi-sentence text",
-             color=TEXT_2, fontsize=7.5)
+    footnote = (f"use_stemmer=False · identical scores asserted at every point · "
+                f"Python {data['python']} · synthetic multi-sentence text")
+    fig.text(0.01, 0.01, footnote, color=TEXT_2, fontsize=7.5)
     fig.tight_layout(rect=(0, 0.03, 1, 1))
     fig.savefig(OUT_PNG, facecolor=SURFACE)
     print("wrote", OUT_PNG)
 
 
 if __name__ == "__main__":
-    {"bench": bench, "plot": plot}[sys.argv[1]]()
+    commands = {"bench": bench, "plot": plot}
+    command = commands[sys.argv[1]]
+    command()

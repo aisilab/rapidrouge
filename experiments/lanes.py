@@ -105,7 +105,8 @@ def _layout(ref_sent):
         starts |= bit >> 1  # the walk starts at the LAST token of each sentence
         guards |= bit
         bit <<= 1
-    nbytes = (bit.bit_length() + 6) // 8
+    layout_bits = bit.bit_length() - 1  # `bit` is the first position above the layout
+    nbytes = (layout_bits + 7) // 8
     lane = (bit - 1) ^ guards
     return masks, lane, starts, nbytes
 
@@ -174,7 +175,8 @@ def _union_mask(layout, can_sent, rev_masks, column_bytes):
             columns = sweep(lane, c)
             if not columns or columns[-1] == lane:
                 continue  # this candidate sentence shares no token with the reference
-            union |= walk(c, columns, start_rev)[1]
+            _, found = walk(c, columns, start_rev)
+            union |= found
             continue
 
         # Long sentence: keep one column per segment of about sqrt(n) tokens and
@@ -204,7 +206,8 @@ def _union_mask(layout, can_sent, rev_masks, column_bytes):
 def union_hits(ref_sent, can_sent, column_bytes=_COLUMN_BYTES):
     """Clipped union-LCS hit count of ROUGE-Lsum, all reference sentences per step."""
     rev_masks: dict = {}
-    union = _union_mask(_layout(ref_sent), can_sent, rev_masks, column_bytes)
+    layout = _layout(ref_sent)
+    union = _union_mask(layout, can_sent, rev_masks, column_bytes)
     total = 0
     counts_c = collections.Counter(chain.from_iterable(can_sent))
     for token, m_rev in rev_masks.items():
@@ -256,8 +259,9 @@ def union_hits_2d(ref_sent, can_sent, block_bits=_BLOCK_BITS, column_bytes=_COLU
         groups = len(block)
         total_bytes = nbytes * groups
         longest = len(block[0])
-        lanes = from_bytes(lane_b * groups, "little")
-        lanes_rev = from_bytes((lane_b * groups).translate(_REV8), "big")
+        lanes_b = lane_b * groups
+        lanes = from_bytes(lanes_b, "little")
+        lanes_rev = from_bytes(lanes_b.translate(_REV8), "big")
 
         # Forward. Group g sits at byte offset g*nbytes; a finished (shorter)
         # candidate feeds zero masks, which leave its lanes unchanged.
@@ -290,7 +294,8 @@ def union_hits_2d(ref_sent, can_sent, block_bits=_BLOCK_BITS, column_bytes=_COLU
                 pad = zero * live_count
                 new = start_b * (len(live) - live_count)
                 tail = zero * (groups - len(live))
-                cursors |= from_bytes((pad + new + tail).translate(_REV8), "big")
+                injected = pad + new + tail
+                cursors |= from_bytes(injected.translate(_REV8), "big")
                 live_count = len(live)
             row = columns[t]
             if row is not last:
@@ -315,7 +320,8 @@ def union_hits_2d(ref_sent, can_sent, block_bits=_BLOCK_BITS, column_bytes=_COLU
     for token, limit in counts_c.items():
         mask_b = rev_get(token)
         if mask_b is not None:
-            in_union = (union & from_bytes(mask_b, "big")).bit_count()
+            m_rev = from_bytes(mask_b, "big")
+            in_union = (union & m_rev).bit_count()
             total += in_union if in_union < limit else limit
     return total
 
@@ -334,4 +340,5 @@ def summary_level_lcs(ref_sent, can_sent, kernel=union_hits):
         hits = kernel(ref_sent, can_sent)
     recall = hits / m
     precision = hits / n
-    return scoring.Score(precision, recall, scoring.fmeasure(precision, recall))
+    fmeasure = scoring.fmeasure(precision, recall)
+    return scoring.Score(precision, recall, fmeasure)

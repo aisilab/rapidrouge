@@ -48,13 +48,16 @@ if __name__ == "__main__":
     for n in (64, 1024, 4096, 16384):
         pairs = pairs_for(n)
         toks = [(tok(t), tok(p)) for t, p in pairs]
-        assert [lcs_hunt_szymanski(a, b) for a, b in toks] == [_pure.lcs_length(a, b)
-                                                               for a, b in toks]
+        sparse = [lcs_hunt_szymanski(a, b) for a, b in toks]
+        bit_parallel = [_pure.lcs_length(a, b) for a, b in toks]
+        assert sparse == bit_parallel
         a, b = toks[0]
         counts_b = {t: b.count(t) for t in set(b)}
         r = sum(counts_b.get(t, 0) for t in a)
         us = lambda s: s / len(toks) * 1e6  # noqa: E731
         fast = us(best_of(lambda: [_pure.lcs_length(x, y) for x, y in toks], 0.4))
         slow = us(best_of(lambda: [lcs_hunt_szymanski(x, y) for x, y in toks], 0.4, 20))
-        print(f"{n:7} {r:12} {r / (len(a) * len(b)):8.2%} {fast:11.1f}us {slow:13.1f}us"
-              f" {slow / fast:8.1f}x")
+        density = r / (len(a) * len(b))
+        slowdown = slow / fast
+        print(f"{n:7} {r:12} {density:8.2%} {fast:11.1f}us {slow:13.1f}us"
+              f" {slowdown:8.1f}x")

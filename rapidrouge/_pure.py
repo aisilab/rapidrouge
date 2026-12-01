@@ -169,7 +169,8 @@ def lcs_ind_mask(ref, can, ref_masks=None) -> int:
     if not rows_count or not can:
         return 0
     if ref_masks is None:
-        ref_masks = match_masks(ref, set(can) if rows_count > _LONG_SEQ else None)
+        vocab = set(can) if rows_count > _LONG_SEQ else None
+        ref_masks = match_masks(ref, vocab)
     get = ref_masks.get
 
     all_ones = (1 << rows_count) - 1
@@ -196,8 +197,11 @@ def lcs_ind_mask(ref, can, ref_masks=None) -> int:
             # (t[i][j] == remaining > 0 guarantees one).
             i -= 1
             if ref[i - 1] != token and (columns[j] >> (i - 1)) & 1:
-                exits = (all_ones ^ columns[j]) | (get(token) or 0)
-                i = (exits & ((1 << i) - 1)).bit_length()
+                clear_rows = all_ones ^ columns[j]
+                matching_rows = get(token) or 0
+                exits = clear_rows | matching_rows
+                rows_below = (1 << i) - 1
+                i = (exits & rows_below).bit_length()
         if ref[i - 1] == token:
             i -= 1  # the reference takes the diagonal
             result |= 1 << i
@@ -285,7 +289,8 @@ def union_lcs_counts(ref_sents, can_sents, counts=None, column_bytes=None) -> di
         bit <<= 1
     if not masks:
         return counts
-    nbytes = (bit.bit_length() + 6) // 8
+    layout_bits = bit.bit_length() - 1  # `bit` is the first position above the layout
+    nbytes = (layout_bits + 7) // 8
     lane = (bit - 1) ^ guards  # every token bit set, every guard bit clear
     from_bytes = int.from_bytes
 
@@ -340,7 +345,8 @@ def union_lcs_counts(ref_sents, can_sents, counts=None, column_bytes=None) -> di
             columns = sweep(lane, c)
             if not columns or columns[-1] == lane:
                 continue  # no token of this candidate sentence is in the reference
-            union |= walk(c, columns, start_rev)[1]
+            _, found = walk(c, columns, start_rev)
+            union |= found
             continue
 
         # Long candidate sentence: keep one V_j per segment, and build the
@@ -385,6 +391,8 @@ def _lcs_length_dp(a, b) -> int:
                 cur_row[j] = prev_row[j - 1] + 1
             else:
                 # equivalently max(prev_row[j], cur_row[j - 1])
-                cur_row[j] = prev_row[j] if prev_row[j] >= cur_row[j - 1] else cur_row[j - 1]
+                up = prev_row[j]
+                left = cur_row[j - 1]
+                cur_row[j] = up if up >= left else left
         prev_row = cur_row
     return prev_row[len(b)]

@@ -68,7 +68,8 @@ def union_hits_common(ref_sent, can_sent, column_bytes=lanes._COLUMN_BYTES):
             bit <<= 1
     if not masks:
         return 0
-    nbytes = (bit.bit_length() + 6) // 8
+    layout_bits = bit.bit_length() - 1  # `bit` is the first position above the layout
+    nbytes = (layout_bits + 7) // 8
     lane = (bit - 1) ^ guards
     from_bytes = int.from_bytes
 
@@ -122,14 +123,16 @@ def union_hits_common(ref_sent, can_sent, column_bytes=lanes._COLUMN_BYTES):
             gaps = []
             for kept, group in groupby(c, in_reference):
                 if kept:
-                    gaps.extend(repeat(False, len(list(group))))
+                    run_length = len(list(group))
+                    gaps.extend(repeat(False, run_length))
                 elif gaps:
                     gaps[-1] = True
 
         if n * nbytes <= column_bytes:
             columns = sweep(lane, tokens)
             flags = reversed(gaps) if gaps else repeat(False)
-            union |= walk(tokens, columns, flags, start_rev)[1]
+            _, found = walk(tokens, columns, flags, start_rev)
+            union |= found
             continue
 
         # Long sentence: checkpoints, as in lanes._union_mask.
@@ -162,8 +165,10 @@ def union_hits_common(ref_sent, can_sent, column_bytes=lanes._COLUMN_BYTES):
 
 # --------------------------------------------------------------------------- checks
 def _score(hits, m, n):
-    precision, recall = hits / n, hits / m
-    return scoring.Score(precision, recall, scoring.fmeasure(precision, recall))
+    precision = hits / n
+    recall = hits / m
+    fmeasure = scoring.fmeasure(precision, recall)
+    return scoring.Score(precision, recall, fmeasure)
 
 
 def parity(trials=60000):
@@ -175,9 +180,11 @@ def parity(trials=60000):
         common = shared[:rng.choice([1, 2, 4, 8])]
         ref_alphabet = common + "XYZ" * (i % 3)  # reference-only tokens, more or fewer
         can_alphabet = common + "123" * (i % 4)  # candidate-only tokens
-        refs = [[rng.choice(ref_alphabet) for _ in range(rng.randint(0, 14 if i % 5 else 40))]
+        ref_max_len = 14 if i % 5 else 40
+        can_max_len = 14 if i % 7 else 40
+        refs = [[rng.choice(ref_alphabet) for _ in range(rng.randint(0, ref_max_len))]
                 for _ in range(rng.randint(0, 6))]
-        cans = [[rng.choice(can_alphabet) for _ in range(rng.randint(0, 14 if i % 7 else 40))]
+        cans = [[rng.choice(can_alphabet) for _ in range(rng.randint(0, can_max_len))]
                 for _ in range(rng.randint(0, 6))]
         want = rs._summary_level_lcs(refs, cans)
         assert lanes.summary_level_lcs(refs, cans, union_hits_common) == want, (refs, cans)
@@ -191,10 +198,12 @@ def parity(trials=60000):
         rows_dropped += any(t not in can_vocab for t in chain.from_iterable(refs))
         gaps_folded += any(t not in ref_vocab for t in chain.from_iterable(cans))
         for budget in (0, rng.choice([1, 2, 5, 9, 30])):  # every / some sentences by segments
-            got = _score(union_hits_common(refs, cans, column_bytes=budget), m, n)
+            hits = union_hits_common(refs, cans, column_bytes=budget)
+            got = _score(hits, m, n)
             assert got == want, (budget, refs, cans, got, want)
             checkpointed += 1
-        got = _score(union_hits_common(refs, cans), m, n)
+        hits = union_hits_common(refs, cans)
+        got = _score(hits, m, n)
         assert got == want, (refs, cans, got, want)
     assert rows_dropped > reached // 4 and gaps_folded > reached // 4, (rows_dropped, gaps_folded)
     print(f"parity OK on {trials} random sentence sets; kernel called directly on {reached}"
@@ -233,7 +242,7 @@ def make_pair_abstractive(n_tokens, seed, keep=0.5):
 def _peak_mb(run):
     tracemalloc.start()
     run()
-    peak = tracemalloc.get_traced_memory()[1]
+    _, peak = tracemalloc.get_traced_memory()
     tracemalloc.stop()
     return peak / 1e6
 
@@ -255,12 +264,18 @@ def timing():
               f" {'peak lanes':>11} {'peak proj.':>11}")
         for n in (64, 256, 1024, 4096, 16384, 35000):
             pairs = make(n)
-            by_line = [([tok(s) for s in t.split("\n") if s], [tok(s) for s in p.split("\n") if s])
-                       for t, p in pairs]
+            by_line = []
+            for t, p in pairs:
+                ref_sents = [tok(s) for s in t.split("\n") if s]
+                can_sents = [tok(s) for s in p.split("\n") if s]
+                by_line.append((ref_sents, can_sents))
             shapes = [("by line", by_line)]
             if n in (1024, 4096):
-                shapes.append(("ref 1 line",
-                               [([[x for s in a for x in s]], b) for a, b in by_line]))
+                ref_on_one_line = []
+                for a, b in by_line:
+                    flat_ref = [x for s in a for x in s]
+                    ref_on_one_line.append(([flat_ref], b))
+                shapes.append(("ref 1 line", ref_on_one_line))
             for shape, sents in shapes:
                 want = [rouge_scorer._summary_level_lcs(a, b) for a, b in sents]
                 assert want == [lanes.summary_level_lcs(a, b) for a, b in sents]
@@ -274,11 +289,13 @@ def timing():
                 new = us(best_of(lambda: [lanes.summary_level_lcs(a, b, union_hits_common)
                                           for a, b in sents], budget))  # noqa: B023
                 a, b = sents[0]
-                cv, rv = set(chain.from_iterable(b)), set(chain.from_iterable(a))
-                rows = sum(t in cv for t in chain.from_iterable(a)) / sum(map(len, a))
-                cols = sum(t in rv for t in chain.from_iterable(b)) / sum(map(len, b))
+                can_vocab = set(chain.from_iterable(b))
+                ref_vocab = set(chain.from_iterable(a))
+                rows = sum(t in can_vocab for t in chain.from_iterable(a)) / sum(map(len, a))
+                cols = sum(t in ref_vocab for t in chain.from_iterable(b)) / sum(map(len, b))
                 if n >= 4096:
-                    p_old = f"{_peak_mb(lambda: lanes.summary_level_lcs(a, b)):9.1f}MB"  # noqa: B023
+                    p_old = _peak_mb(lambda: lanes.summary_level_lcs(a, b))  # noqa: B023
+                    p_old = f"{p_old:9.1f}MB"
                     p_new = _peak_mb(lambda: lanes.summary_level_lcs(a, b, union_hits_common))  # noqa: B023
                     p_new = f"{p_new:9.1f}MB"
                 else:

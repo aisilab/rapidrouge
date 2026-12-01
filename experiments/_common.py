@@ -19,7 +19,8 @@ from corpus import _sentence, _vocab, make_pair  # noqa: E402, F401
 
 def pairs_for(n_tokens):
     """Several pairs at small sizes (stable timings), one pair at large sizes."""
-    return [make_pair(n_tokens, seed) for seed in range(max(1, 2048 // n_tokens))]
+    n_pairs = max(1, 2048 // n_tokens)
+    return [make_pair(n_tokens, seed) for seed in range(n_pairs)]
 
 
 def best_of(fn, budget=0.5, max_runs=200):
@@ -29,5 +30,7 @@ def best_of(fn, budget=0.5, max_runs=200):
         t = time.perf_counter()
         fn()
         dt = time.perf_counter() - t
-        best, spent, runs = min(best, dt), spent + dt, runs + 1
+        best = min(best, dt)
+        spent += dt
+        runs += 1
     return best

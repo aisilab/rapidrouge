@@ -35,7 +35,9 @@ def _raw_tokens(text):
     """Lowercased [a-z0-9]+ tokens of ``text``, before any stemming."""
     # Lowercase BEFORE decoding bytes, like the reference: bytes.lower() is
     # ASCII-only, and the order is observable for e.g. the Kelvin sign.
-    return _TOKEN_RE.findall(_ensure_str(text.lower()))
+    lowered = text.lower()
+    decoded = _ensure_str(lowered)
+    return _TOKEN_RE.findall(decoded)
 
 
 def _stem_tokens(tokens, stem):

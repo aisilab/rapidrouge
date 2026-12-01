@@ -75,7 +75,8 @@ def lcs_length_v2(a, b, *, lazy=True, skip=True, bytearray_masks=True, affix=Tru
     shorter, longer = (a, b) if len(a) <= len(b) else (b, a)
     n = len(shorter)
     build = match_masks_bytearray if (bytearray_masks and n > 2048) else _pure.match_masks
-    masks = list(map(build(shorter).__getitem__, longer))
+    shorter_masks = build(shorter)
+    masks = list(map(shorter_masks.__getitem__, longer))
     all_ones = (1 << n) - 1
     row = all_ones
     if lazy:
@@ -101,8 +102,9 @@ if __name__ == "__main__":
     rng = random.Random(11)
     for i in range(100000):
         alphabet = "ab" if i % 3 == 0 else "abcdefgh"
-        a = [rng.choice(alphabet) for _ in range(rng.randint(0, 150 if i % 50 == 0 else 20))]
-        b = [rng.choice(alphabet) for _ in range(rng.randint(0, 150 if i % 50 == 0 else 20))]
+        max_len = 150 if i % 50 == 0 else 20
+        a = [rng.choice(alphabet) for _ in range(rng.randint(0, max_len))]
+        b = [rng.choice(alphabet) for _ in range(rng.randint(0, max_len))]
         assert lcs_length_v2(a, b) == _pure._lcs_length_dp(a, b), (a, b)
     for _ in range(40):  # > 2048 tokens: bytearray masks, many lazy-mask chunks
         a = [rng.choice("abcdefghijklmnopqrstuvwxyz") for _ in range(rng.randint(2100, 5000))]
@@ -130,7 +132,8 @@ if __name__ == "__main__":
         times = []
         for fn in variants:
             assert [fn(a, b) for a, b in toks] == want
-            times.append(us(best_of(lambda fn=fn: [fn(a, b) for a, b in toks], 0.6)))
+            seconds = best_of(lambda fn=fn: [fn(a, b) for a, b in toks], 0.6)
+            times.append(us(seconds))
         m_now = us(best_of(lambda: [_pure.match_masks(a) for a, _ in toks], 0.3))
         m_arr = us(best_of(lambda: [match_masks_bytearray(a) for a, _ in toks], 0.3))
         print(f"{n:7} " + " ".join(f"{t:9.1f}us" for t in times[:3]) + f" {times[3]:10.1f}us"

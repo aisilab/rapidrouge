@@ -33,8 +33,12 @@ def _vocab():
 
 def _sentence(rng, vocab, lo=8, hi=30):
     words, weights = vocab
-    s = " ".join(rng.choices(words, weights=weights, k=rng.randint(lo, hi)))
-    return s[0].upper() + s[1:] + rng.choice([".", ".", ".", "!", "?"])
+    n_words = rng.randint(lo, hi)
+    chosen = rng.choices(words, weights=weights, k=n_words)
+    s = " ".join(chosen)
+    capitalized = s[0].upper() + s[1:]
+    ending = rng.choice([".", ".", ".", "!", "?"])
+    return capitalized + ending
 
 
 def make_pair(n_tokens, seed):

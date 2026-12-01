@@ -100,12 +100,9 @@ class BootstrapAggregator(object):
             # Percentiles are returned as (interval, measure).
             percentiles = self._bootstrap_resample(score_matrix)
             # Extract the three intervals (low, mid, high).
-            intervals = tuple(
-                (scores[0].__class__(*percentiles[j, :]) for j in range(3))
-            )
-            result[score_type] = AggregateScore(
-                low=intervals[0], mid=intervals[1], high=intervals[2]
-            )
+            score_class = scores[0].__class__
+            low, mid, high = (score_class(*percentiles[j, :]) for j in range(3))
+            result[score_type] = AggregateScore(low=low, mid=mid, high=high)
         return result
 
     def _bootstrap_resample(self, matrix):
@@ -121,12 +118,14 @@ class BootstrapAggregator(object):
         """
         import numpy as np
 
+        n_scores = matrix.shape[0]
+        n_measures = matrix.shape[1]
+
         # Matrix of (bootstrap sample, measure).
-        sample_mean = np.zeros((self._n_samples, matrix.shape[1]))
+        sample_mean = np.zeros((self._n_samples, n_measures))
         for i in range(self._n_samples):
-            sample_idx = np.random.choice(
-                np.arange(matrix.shape[0]), size=matrix.shape[0]
-            )
+            score_indices = np.arange(n_scores)
+            sample_idx = np.random.choice(score_indices, size=n_scores)
             sample = matrix[sample_idx, :]
             sample_mean[i, :] = np.mean(sample, axis=0)
 

@@ -81,9 +81,13 @@ def _fuzz_pairs(count=400):
     vocab = ("the cat sat on mat dog ran running quickly and fox jumps over lazy a of to in is "
              "was 1999 generously ponies caresses kelvin it summaries scoring tokens").split()
 
+    def sentence(max_len):
+        n_words = rng.randint(0, max_len)
+        return " ".join(rng.choice(vocab) for _ in range(n_words))
+
     def doc(max_sents, max_len):
-        return "\n".join(" ".join(rng.choice(vocab) for _ in range(rng.randint(0, max_len)))
-                         for _ in range(rng.randint(0, max_sents)))
+        n_sents = rng.randint(0, max_sents)
+        return "\n".join(sentence(max_len) for _ in range(n_sents))
 
     sizes = [(40, 60) if i % 40 == 0 else (6, 14) for i in range(count)]
     return [(doc(*size), doc(*size)) for size in sizes]
@@ -117,7 +121,9 @@ def _ref(*names):
 
 def _ladder(branch):
     """[(sha, label)] of the plotted ladder commits, oldest first."""
-    span = f"{_ref('main', 'origin/main')}..{_ref(branch, f'origin/{branch}')}"
+    main_ref = _ref("main", "origin/main")
+    branch_ref = _ref(branch, f"origin/{branch}")
+    span = f"{main_ref}..{branch_ref}"
     log = subprocess.run(["git", "log", "--reverse", "--format=%h%x09%s", span],
                          cwd=ROOT, check=True, capture_output=True, text=True).stdout
     steps = [line.split("\t", 1) for line in log.splitlines()]
@@ -150,13 +156,17 @@ def worker(tree, expected_path, variant):
     if variant:
         _, _, module, target, build = REJECTED[variant]
         sys.path.insert(0, str(ROOT / "experiments"))
-        setattr(rouge_scorer, target, build(importlib.import_module(module)))
+        experiment = importlib.import_module(module)
+        replacement = build(experiment)
+        setattr(rouge_scorer, target, replacement)
 
     def make_scorer():
         return rouge_scorer.RougeScorer(TYPES, use_stemmer=True)
 
     scorer = make_scorer()
-    fuzz = _plain([scorer.score(target, prediction) for target, prediction in data["work"]["fuzz"]])
+    fuzz_pairs = data["work"]["fuzz"]
+    fuzz_scores = [scorer.score(target, prediction) for target, prediction in fuzz_pairs]
+    fuzz = _plain(fuzz_scores)
     assert fuzz == data["expected"]["fuzz"], "random documents: scores differ from rouge_score"
     times = {}
     for name in WORKLOADS:
@@ -173,11 +183,14 @@ def bench(branch=BRANCH, rounds=ROUNDS):
 
     work = {name: [make_pair(tokens, seed) for seed in range(pairs)]
             for name, (tokens, pairs) in WORKLOADS.items()}
-    sizes = {name: round(sum(len(t.split()) for t, _ in pairs) / len(pairs))
-             for name, pairs in work.items()}
+    sizes = {}  # name -> mean reference tokens per pair
+    for name, pairs in work.items():
+        reference_tokens = sum(len(t.split()) for t, _ in pairs)
+        sizes[name] = round(reference_tokens / len(pairs))
     work["fuzz"] = _fuzz_pairs()
     scorer = make_reference()
-    expected = {"fuzz": _plain([scorer.score(t, p) for t, p in work["fuzz"]])}
+    fuzz_scores = [scorer.score(t, p) for t, p in work["fuzz"]]
+    expected = {"fuzz": _plain(fuzz_scores)}
 
     # The sweep, in chart order: each kept commit, then what was rejected on it.
     steps = []
@@ -210,15 +223,18 @@ def bench(branch=BRANCH, rounds=ROUNDS):
     for name in WORKLOADS:
         print(f"rouge_score  {name:5} {baseline[name] * 1e3:10.3f} ms per pair")
     for step in steps:
-        print(f"{step['kind']:8} {step['sha']}  long x{baseline['long'] / step['long']:7.1f}  "
-              f"short x{baseline['short'] / step['short']:6.1f}  {step['label']}")
+        long_speedup = baseline["long"] / step["long"]
+        short_speedup = baseline["short"] / step["short"]
+        print(f"{step['kind']:8} {step['sha']}  long x{long_speedup:7.1f}  "
+              f"short x{short_speedup:6.1f}  {step['label']}")
+    workloads = {name: {"tokens": sizes[name], "pairs": n_pairs}
+                 for name, (_, n_pairs) in WORKLOADS.items()}
     results = {
         "python": sys.version.split()[0],
         "branch": branch,
         "rounds": int(rounds),
         "passes": PASSES,
-        "workloads": {name: {"tokens": sizes[name], "pairs": WORKLOADS[name][1]}
-                      for name in WORKLOADS},
+        "workloads": workloads,
         "baseline": baseline,
         "steps": steps,
     }
@@ -267,26 +283,36 @@ def plot():
         xs = [0] + [x for x, _ in kept]
         ys = [baseline[name] * 1e3] + [s[name] * 1e3 for _, s in kept]
         what = f"kept: {sizes[name]}"
-        ax.step(xs + [end_x], ys + [ys[-1]], where="post", color=color, lw=2, zorder=2)
-        ax.plot(xs, ys, ls="none", marker=marker, ms=8 if name == "long" else 6.5, color=color,
+        start_ms = ys[0]
+        end_ms = ys[-1]
+        marker_size = 8 if name == "long" else 6.5
+        ax.step(xs + [end_x], ys + [end_ms], where="post", color=color, lw=2, zorder=2)
+        ax.plot(xs, ys, ls="none", marker=marker, ms=marker_size, color=color,
                 mec=SURFACE, mew=1.5, zorder=5, label=what)
-        ax.annotate(f"{_ms(ys[-1] / 1e3)}  ·  {_factor(ys[0] / ys[-1])} faster", (end_x, ys[-1]),
+        total_gain = start_ms / end_ms
+        ax.annotate(f"{_ms(end_ms / 1e3)}  ·  {_factor(total_gain)} faster", (end_x, end_ms),
                     xytext=(7, 0), textcoords="offset points", va="center", fontsize=10,
                     color=TEXT, fontweight="bold")
         above = name == "long"  # the short line's start has free space only below it
-        ax.annotate(f"rouge_score 0.1.2: {_ms(ys[0] / 1e3)}", (0, ys[0]),
-                    xytext=(5, 7 if above else -15), textcoords="offset points",
-                    rotation=30 if above else 0, rotation_mode="anchor", ha="left",
-                    va="bottom" if above else "top", fontsize=8.5, color=TEXT_2,
+        label_offset = (5, 7 if above else -15)
+        label_rotation = 30 if above else 0
+        label_va = "bottom" if above else "top"
+        ax.annotate(f"rouge_score 0.1.2: {_ms(start_ms / 1e3)}", (0, start_ms),
+                    xytext=label_offset, textcoords="offset points",
+                    rotation=label_rotation, rotation_mode="anchor", ha="left",
+                    va=label_va, fontsize=8.5, color=TEXT_2,
                     path_effects=halo, zorder=3)
         if name == "short":  # the long line gets full labels below
             for x, y, before in zip(xs[1:], ys[1:], ys):
-                if before / y >= 1.15:
-                    ax.annotate(_factor(before / y), (x, y), xytext=(6, 6),
+                gain = before / y
+                if gain >= 1.15:
+                    ax.annotate(_factor(gain), (x, y), xytext=(6, 6),
                                 textcoords="offset points", ha="left", va="bottom",
                                 fontsize=8.5, color=TEXT, path_effects=halo, zorder=3)
 
-    ax.plot([x for x, _ in rejected], [s["long"] * 1e3 for _, s in rejected], ls="none",
+    rejected_xs = [x for x, _ in rejected]
+    rejected_ms = [s["long"] * 1e3 for _, s in rejected]
+    ax.plot(rejected_xs, rejected_ms, ls="none",
             marker="o", ms=5.5, color=rejected_color, mec=SURFACE, mew=1, zorder=4,
             label=f"rejected: {sizes['long']}")
 
@@ -294,7 +320,9 @@ def plot():
     before = baseline["long"]
     for x, s in kept:
         gain = before / s["long"]
-        text = s["label"].split(" (")[0] + (f"   {_factor(gain)}" if gain >= 1.1 else "")
+        change = s["label"].split(" (")[0]
+        gain_note = f"   {_factor(gain)}" if gain >= 1.1 else ""
+        text = change + gain_note
         ax.annotate(text, (x, s["long"] * 1e3), xytext=(5, 7), textcoords="offset points",
                     rotation=30, rotation_mode="anchor", ha="left", va="bottom", fontsize=8.5,
                     color=TEXT, path_effects=halo, zorder=3)
@@ -329,11 +357,10 @@ def plot():
     for t in legend.get_texts():
         t.set_color(TEXT)
 
-    fig.text(0.01, 0.01,
-             "rouge1 + rouge2 + rougeL + rougeLsum together · use_stemmer=True · identical "
-             f"scores asserted at every step · Python {data['python']} · synthetic text · "
-             f"each kept step is a commit of the `{data['branch']}` branch",
-             color=TEXT_2, fontsize=7.5)
+    footnote = ("rouge1 + rouge2 + rougeL + rougeLsum together · use_stemmer=True · identical "
+                f"scores asserted at every step · Python {data['python']} · synthetic text · "
+                f"each kept step is a commit of the `{data['branch']}` branch")
+    fig.text(0.01, 0.01, footnote, color=TEXT_2, fontsize=7.5)
     fig.tight_layout(rect=(0, 0.03, 1, 1))
     fig.savefig(OUT_PNG, facecolor=SURFACE)
     print("wrote", OUT_PNG)
@@ -343,4 +370,6 @@ if __name__ == "__main__":
     if sys.argv[1] == "worker":
         worker(*sys.argv[2:5])
     else:
-        {"bench": bench, "plot": plot}[sys.argv[1]](*sys.argv[2:])
+        commands = {"bench": bench, "plot": plot}
+        command = commands[sys.argv[1]]
+        command(*sys.argv[2:])

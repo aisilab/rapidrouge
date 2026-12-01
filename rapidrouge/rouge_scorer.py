@@ -182,7 +182,9 @@ def _create_ngrams(tokens, n):
     """
     # zip over n staggered views yields every n-gram tuple in order; Counter
     # tallies them in C. Same keys and counts as the reference's explicit loop.
-    return collections.Counter(zip(*[tokens[i:] for i in range(n)]))
+    staggered_views = [tokens[i:] for i in range(n)]
+    ngrams = zip(*staggered_views)
+    return collections.Counter(ngrams)
 
 
 def _score_lcs(target_tokens, prediction_tokens):
@@ -395,7 +397,9 @@ def _union_lcs(ref, c_list, can_vocab=None):
     except TypeError:
         # Unhashable tokens cannot be dict keys for the bit-parallel kernel.
         # Use the reference algorithm, which only compares tokens.
-        return [ref[i] for i in _find_union([lcs_ind(ref, c) for c in c_list])]
+        lcs_per_candidate = [lcs_ind(ref, c) for c in c_list]
+        union_indices = _find_union(lcs_per_candidate)
+        return [ref[i] for i in union_indices]
     union = 0
     for c in c_list:
         union |= lcs_ind_mask(ref, c, ref_masks)
@@ -432,7 +436,8 @@ def lcs_ind(ref, can):
     except TypeError:
         # Unhashable tokens (e.g. lists) cannot be dict keys for the
         # bit-parallel kernel. Use the reference table, which only compares.
-        return _backtrack_norec(_lcs_table(ref, can), ref, can)
+        table = _lcs_table(ref, can)
+        return _backtrack_norec(table, ref, can)
 
 
 def _score_ngrams(target_ngrams, prediction_ngrams):
