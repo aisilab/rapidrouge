@@ -12,7 +12,9 @@ algorithm instead of the classic O(n*m) DP table. ROUGE-L needs only the LCS
 *length* (:func:`rapidrouge.lcs.lcs_length`). ROUGE-Lsum needs the actual LCS
 index set to form the summary-level union; :func:`rapidrouge.lcs.lcs_ind_mask`
 recovers exactly the LCS that ``rouge_score``'s table backtrack picks, ties
-included. Results are unchanged; both are computed far faster.
+included, and :func:`rapidrouge.lcs.union_lcs_counts` does that for many
+reference sentences in one bit-vector. Results are unchanged; both are computed
+far faster.
 
 Supported rouge types:
     rougeN (e.g. ``rouge1``, ``rouge2``): n-gram based scoring.
@@ -26,8 +28,15 @@ import collections
 import re
 
 from . import scoring, tokenizers
-from .lcs import lcs_ind_mask, lcs_length, match_masks
+from .lcs import lcs_ind_mask, lcs_length, match_masks, union_lcs_counts
 from .tokenize import _ensure_str
+
+# ROUGE-Lsum: `union_lcs_counts` scores many reference sentences in one
+# bit-vector ("lanes"). At this step every reference sentence is a lane of
+# one vector: no routing to `_union_lcs` and no blocks yet.
+_LANE_MIN_SENTENCES = 1
+_LANE_MAX_SENTENCE = float("inf")
+_LANE_BLOCK_TOKENS = float("inf")
 
 
 class RougeScorer(scoring.BaseScorer):
@@ -259,7 +268,9 @@ def _summary_level_lcs(ref_sent, can_sent):
     token_cnts_r = collections.Counter()
     token_cnts_c = collections.Counter()
     for s in ref_sent:
-        # s is a list of tokens
+        # s is a list of tokens. The reference count never limits the hits
+        # (see _union_hits), but counting here rejects unhashable reference
+        # tokens with the same TypeError as rouge_score.
         token_cnts_r.update(s)
     for s in can_sent:
         token_cnts_c.update(s)
@@ -271,23 +282,92 @@ def _summary_level_lcs(ref_sent, can_sent):
         # the O(n)-memory length kernel computes without keeping V_j vectors.
         hits = lcs_length(ref_sent[0], can_sent[0])
     else:
-        hits = 0
-        can_vocab = token_cnts_c.keys()  # the loop below changes counts, never keys
-        for r in ref_sent:
-            lcs = _union_lcs(r, can_sent, can_vocab)
-            # Prevent double-counting:
-            # The paper describes just computing hits += len(_union_lcs()), but
-            # the implementation prevents double counting; we replicate v1.5.5.
-            for t in lcs:
-                if token_cnts_c[t] > 0 and token_cnts_r[t] > 0:
-                    hits += 1
-                    token_cnts_c[t] -= 1
-                    token_cnts_r[t] -= 1
+        hits = _union_hits(ref_sent, can_sent, token_cnts_c)
 
     recall = hits / m
     precision = hits / n
     fmeasure = scoring.fmeasure(precision, recall)
     return scoring.Score(precision=precision, recall=recall, fmeasure=fmeasure)
+
+
+def _lane_plan(ref_sent):
+    """Split the reference sentences between the two union-LCS kernels.
+
+    Returns:
+        ``(blocks, alone)``. Each block is a list of sentences that share one
+        lane bit-vector (:func:`rapidrouge.lcs.union_lcs_counts`). ``alone``
+        lists the sentences that :func:`_union_lcs` scores one at a time: a
+        sentence longer than ``_LANE_MAX_SENTENCE`` tokens, and the sentences
+        of a block with fewer than ``_LANE_MIN_SENTENCES``. Empty sentences
+        are in neither: they have no token to count.
+    """
+    blocks = []
+    alone = []
+    block = []
+    size = 0
+    for r in ref_sent:
+        length = len(r)
+        if not length:
+            continue
+        if length > _LANE_MAX_SENTENCE:
+            alone.append(r)
+            continue
+        if block and size + length > _LANE_BLOCK_TOKENS:
+            blocks.append(block)
+            block = []
+            size = 0
+        block.append(r)
+        size += length
+    if block:
+        blocks.append(block)
+    lanes = []
+    for block in blocks:
+        if len(block) < _LANE_MIN_SENTENCES:
+            alone.extend(block)
+        else:
+            lanes.append(block)
+    return lanes, alone
+
+
+def _union_hits(ref_sent, can_sent, token_cnts_c):
+    """Summary-level union-LCS hits, with the double-counting guard applied.
+
+    The reference implementation walks the union LCS of each reference
+    sentence and counts a token while both texts still have one left::
+
+        for r in ref_sent:
+            for t in _union_lcs(r, can_sent):
+                if token_cnts_c[t] > 0 and token_cnts_r[t] > 0:
+                    hits += 1; token_cnts_c[t] -= 1; token_cnts_r[t] -= 1
+
+    A token is in the unions at most as often as the reference holds it, so
+    the reference count never binds, and the order does not matter:
+    ``hits = sum(min(times t is in the unions, token_cnts_c[t]))``. Only the
+    per-token counts are needed, and they add up over any split of the
+    reference sentences. That lets each sentence go to the faster kernel
+    (see :func:`_lane_plan`) and keeps each lane bit-vector small.
+
+    Args:
+        ref_sent: list of tokenized reference sentences.
+        can_sent: list of tokenized candidate sentences.
+        token_cnts_c: Counter of every candidate token.
+    """
+    blocks, alone = _lane_plan(ref_sent)
+    counts: dict = {}  # token -> reference positions in the union LCS
+    for block in blocks:
+        union_lcs_counts(block, can_sent, counts)
+    if alone:
+        can_vocab = token_cnts_c.keys()
+        count_of = counts.get
+        for r in alone:
+            for token in _union_lcs(r, can_sent, can_vocab):
+                counts[token] = count_of(token, 0) + 1
+    hits = 0
+    limit_of = token_cnts_c.get
+    for token, count in counts.items():
+        limit = limit_of(token, 0)
+        hits += count if count < limit else limit
+    return hits
 
 
 def _union_lcs(ref, c_list, can_vocab=None):

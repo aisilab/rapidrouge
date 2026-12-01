@@ -9,6 +9,6 @@ bit-parallel kernel in ``_pure``.
 
 from __future__ import annotations
 
-from ._pure import lcs_ind_mask, lcs_length, match_masks
+from ._pure import lcs_ind_mask, lcs_length, match_masks, union_lcs_counts
 
-__all__ = ["lcs_length", "lcs_ind_mask", "match_masks"]
+__all__ = ["lcs_length", "lcs_ind_mask", "match_masks", "union_lcs_counts"]
