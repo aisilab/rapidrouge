@@ -21,14 +21,53 @@ from __future__ import annotations
 __all__ = ["lcs_length", "lcs_ind_mask", "match_masks", "_lcs_length_dp"]
 
 
-def match_masks(seq) -> dict:
-    """Hyyrö's per-token match masks: bit ``i`` of ``masks[t]`` is set iff ``seq[i] == t``."""
+# Above this many tokens, match_masks builds each mask from a position list.
+_LONG_SEQ = 8192
+
+
+def match_masks(seq, vocab=None) -> dict:
+    """Hyyrö's per-token match masks: bit ``i`` of ``masks[t]`` is set iff ``seq[i] == t``.
+
+    Args:
+        seq: token list.
+        vocab: optional container of tokens. If given, tokens that are not in
+            ``vocab`` may get no mask (the other side's vocabulary is enough
+            for an LCS). Only a long ``seq`` uses it: for a short one, the
+            check costs more than it saves.
+    """
     masks: dict = {}
     get = masks.get
-    bit = 1
-    for token in seq:
-        masks[token] = get(token, 0) | bit
-        bit <<= 1
+    if len(seq) <= _LONG_SEQ:
+        # Set one bit at a time. Each step copies an int as wide as the
+        # position, which is cheap for short sequences.
+        bit = 1
+        for token in seq:
+            masks[token] = get(token, 0) | bit
+            bit <<= 1
+        return masks
+
+    # Long sequence: one bit at a time would cost O(len(seq)**2 / 64). Collect
+    # the positions of each token first, then build each mask in one pass.
+    positions: dict = {}
+    find = positions.get
+    for i, token in enumerate(seq):
+        if vocab is None or token in vocab:
+            found = find(token)
+            if found is None:
+                positions[token] = [i]
+            else:
+                found.append(i)
+    for token, found in positions.items():
+        if len(found) <= 2:
+            mask = 0
+            for i in found:
+                mask |= 1 << i
+        else:
+            buffer = bytearray((found[-1] >> 3) + 1)
+            for i in found:
+                buffer[i >> 3] |= 1 << (i & 7)
+            mask = int.from_bytes(buffer, "little")
+        masks[token] = mask
     return masks
 
 
@@ -108,13 +147,16 @@ def lcs_ind_mask(ref, can, ref_masks=None) -> int:
     Args:
         ref: reference token list (the DP rows; result indices refer to it).
         can: candidate token list (the DP columns).
-        ref_masks: optional precomputed ``match_masks(ref)``, so that one
-            reference can be matched against many candidates cheaply.
+        ref_masks: optional precomputed ``match_masks(ref)`` (a ``vocab`` that
+            contains every token of ``can`` is enough), so that one reference
+            can be matched against many candidates cheaply.
     """
     rows_count = len(ref)
     if not rows_count or not can:
         return 0
-    get = (match_masks(ref) if ref_masks is None else ref_masks).get
+    if ref_masks is None:
+        ref_masks = match_masks(ref, set(can) if rows_count > _LONG_SEQ else None)
+    get = ref_masks.get
 
     all_ones = (1 << rows_count) - 1
     row = all_ones
