@@ -15,7 +15,18 @@ used by the test suite.
 
 from __future__ import annotations
 
-__all__ = ["lcs_length", "_lcs_length_dp"]
+__all__ = ["lcs_length", "match_masks", "_lcs_length_dp"]
+
+
+def match_masks(seq) -> dict:
+    """Hyyrö's per-token match masks: bit ``i`` of ``masks[t]`` is set iff ``seq[i] == t``."""
+    masks: dict = {}
+    get = masks.get
+    bit = 1
+    for token in seq:
+        masks[token] = get(token, 0) | bit
+        bit <<= 1
+    return masks
 
 
 def lcs_length(a, b) -> int:
@@ -28,6 +39,15 @@ def lcs_length(a, b) -> int:
     if not a or not b:
         return 0
 
+    # A token that never occurs in the other sequence can never be part of a
+    # common subsequence, so dropping it leaves the LCS length unchanged. This
+    # narrows the bit-vector and shortens the sweep.
+    common = set(a).intersection(b)
+    if not common:
+        return 0
+    a = [token for token in a if token in common]
+    b = [token for token in b if token in common]
+
     # Width optimization: build the bit-vector over the SHORTER sequence so the
     # big integers stay as narrow as possible. LCS length is symmetric, so
     # choosing the orientation here does not change the result.
@@ -37,27 +57,21 @@ def lcs_length(a, b) -> int:
         shorter, longer = b, a
 
     # match_bits[token] has bit i set for every position i where `token` occurs
-    # in `shorter` (Hyyrö's per-character match masks).
-    match_bits: dict = {}
-    for position, token in enumerate(shorter):
-        match_bits[token] = match_bits.get(token, 0) | (1 << position)
-
+    # in `shorter`. After the filter above, every token of `longer` has a mask.
+    match_bits = match_masks(shorter)
     all_ones = (1 << len(shorter)) - 1  # mask covering every valid bit position
     row = all_ones  # Hyyrö's running bit-vector V (one DP row, all bits set)
 
     # Sweep the longer sequence one token at a time, advancing the bit-vector.
     for token in longer:
-        matches = match_bits.get(token, 0)
-        carry = row & matches
+        carry = row & match_bits[token]
         # (row + carry) | (row - carry) propagates every LCS increment across
         # all positions in a single word operation (Hyyrö 2004); mask back to
         # the valid bits afterwards.
-        row = (row + carry) | (row - carry)
-        row &= all_ones
+        row = ((row + carry) | (row - carry)) & all_ones
 
     # Each ZERO bit remaining in `row` accounts for one unit of LCS length.
-    zero_bits = (~row) & all_ones
-    return zero_bits.bit_count()
+    return len(shorter) - row.bit_count()
 
 
 def _lcs_length_dp(a, b) -> int:
