@@ -60,8 +60,6 @@ version and the package `__version__`). One command updates both:
 
 ```bash
 uvx bump-my-version bump patch     # or: minor / major   (config in ./pyproject.toml)
-# equivalently, the no-tool path:
-# ./scripts/release.sh 0.2.0
 
 uv lock                            # refresh the shared lockfile to the new version
 ```
@@ -178,7 +176,7 @@ uv venv /tmp/rr && uv pip install --python /tmp/rr "rapidrouge==0.2.0"
 
 - **First upload rejected (project not found)**: register the pending publisher
   (Path A) or do the first upload with an API token (Path B) to create the name.
-- **Wrong version somewhere**: re-run `uvx bump-my-version bump` / `scripts/release.sh`;
+- **Wrong version somewhere**: re-run `uvx bump-my-version bump`;
   never hand-edit one file — the two locations must stay identical.
 - **Need to undo a bad release**: you cannot overwrite a version on PyPI; bump to
   the next patch and re-release (optionally *yank* the bad one in the PyPI UI).

@@ -1,6 +1,4 @@
 # Python
-comparison_results.csv
-scripts/
 __pycache__/
 *.py[cod]
 *.egg-info/

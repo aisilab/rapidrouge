@@ -50,7 +50,7 @@ columns, the forward work done twice, 5-12% slower for that sentence.
 ``union_hits_2d`` sends such sentences to the same walk.
 
 Measured, Python 3.15, Apple Silicon, kernel only, vs the shipped
-``_summary_level_lcs`` (01_lanes_check.py; identical results asserted):
+``_summary_level_lcs`` (identical results asserted):
 
     tokens  ref sentences   shipped     1-D lanes   speedup
         64        4          72.1 us     57.5 us      1.3x

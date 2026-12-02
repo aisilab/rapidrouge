@@ -45,8 +45,9 @@ Issues = "https://github.com/aisilab/rapidrouge/issues"
 test = ["pytest>=7.4", "hypothesis>=6.88", "rouge-score>=0.1.2", "nltk>=3.8", "numpy>=1.21"]
 # Linter + the single-source version bumper.
 dev = ["ruff>=0.5", "bump-my-version>=0.28"]
-# Charts + report generation for benchmarks/findings.py. Kept separate so the
-# common `uv sync` stays lean; pull it in with `uv run --group analysis ...`.
+# Charts for the `plot` commands of benchmarks/progress.py and
+# benchmarks/speedup_vs_length.py. Kept separate so the common `uv sync` stays
+# lean; pull it in with `uv run --group analysis ...`.
 analysis = ["matplotlib>=3.7"]
 
 [build-system]
@@ -57,7 +58,7 @@ build-backend = "hatchling.build"
 packages = ["rapidrouge"]
 
 # The sdist is scoped to the distribution itself — the repo-only trees
-# (benchmarks/, scripts/, .github/, RELEASING.md) are deliberately left out.
+# (benchmarks/, experiments/, docs/, .github/, RELEASING.md) are deliberately left out.
 [tool.hatch.build.targets.sdist]
 include = [
     "rapidrouge",

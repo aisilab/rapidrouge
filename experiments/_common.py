@@ -1,6 +1,6 @@
 """Shared helpers for the dream experiments: corpus and timing.
 
-Run any experiment from this directory:  ../.venv/bin/python 01_lanes_check.py
+Run any experiment from this directory:  ../.venv/bin/python 03_lcs_kernel.py
 
 The corpus is the one behind the README charts: benchmarks/corpus.py.
 """

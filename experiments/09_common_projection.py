@@ -24,7 +24,7 @@ document grows: 87-97% of the rows survive on the README corpus (rouge1 0.82)
 and 64-93% on a lower-overlap corpus (rouge1 0.60). Speed against the plain
 lane kernel: 0.97-1.06x on the first, 0.96-1.26x on the second (the projection
 itself costs about what it saves at 64 tokens). Peak memory is 11-37% lower
-from 4096 tokens up. Not a win on its own; 10_blocked_lanes.py is the better
+from 4096 tokens up. Not a win on its own; blocked lanes are the better
 answer to the memory cost.
 """
 from __future__ import annotations
